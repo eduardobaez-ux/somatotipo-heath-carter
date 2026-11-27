@@ -1,0 +1,7 @@
+private/
+node_modules/
+test-results/
+playwright-report/
+*.soma
+.DS_Store
+_site/

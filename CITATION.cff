@@ -1,0 +1,36 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below, together with Carter (2002)."
+title: "Somatotipo Heath–Carter: open-source web application for the anthropometric somatotype"
+type: software
+version: 0.11.0
+date-released: 2026-11-26
+license: MIT
+repository-code: "https://github.com/eduardobaez-ux/somatotipo-heath-carter"
+authors:
+  - family-names: "Báez-San Martín"
+    given-names: "Eduardo"
+keywords:
+  - somatotype
+  - Heath-Carter
+  - anthropometry
+  - kinanthropometry
+  - SANOVA
+references:
+  - type: manual
+    title: "The Heath-Carter Anthropometric Somatotype – Instruction Manual"
+    authors:
+      - family-names: "Carter"
+        given-names: "J. E. Lindsay"
+    year: 2002
+    institution:
+      name: "San Diego State University"
+  - type: article
+    title: "A modified somatotype method"
+    authors:
+      - family-names: "Heath"
+        given-names: "Barbara H."
+      - family-names: "Carter"
+        given-names: "J. E. Lindsay"
+    year: 1967
+    journal: "American Journal of Physical Anthropology"
+    doi: "10.1002/ajpa.1330270108"

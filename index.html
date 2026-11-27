@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Somatotipo Heath–Carter</title>
+<meta name="description" content="Aplicación de código abierto para calcular, visualizar y comparar el somatotipo antropométrico Heath–Carter.">
+<link rel="stylesheet" href="src/ui/styles.css">
+</head>
+<body>
+<a class="skip" href="#main" data-i18n="skip">Ir al contenido</a>
+<header class="top">
+  <div class="brand">
+    <svg class="logo" viewBox="0 0 40 40" aria-hidden="true"><path d="M20 3 A34 34 0 0 1 37 32 A34 34 0 0 1 3 32 A34 34 0 0 1 20 3Z" fill="none" stroke="currentColor" stroke-width="2.5"/><circle cx="23" cy="20" r="3.2" fill="currentColor"/></svg>
+    <div>
+      <h1 data-i18n="app_title">Somatotipo Heath–Carter</h1>
+      <p class="sub" data-i18n="app_sub"></p>
+    </div>
+  </div>
+  <div class="langs">
+    <label><span data-i18n="lang_ui">Idioma de la interfaz</span>
+      <select id="lang-ui"><option value="es">Español</option><option value="en">English (US)</option></select></label>
+    <label><span data-i18n="lang_export">Idioma de exportación</span>
+      <select id="lang-export"><option value="es">Español</option><option value="en">English (US)</option></select></label>
+  </div>
+</header>
+
+<nav class="tabs" role="tablist" aria-label="Secciones">
+  <button role="tab" id="tab-data" aria-controls="panel-data" aria-selected="true" data-i18n="tab_data">Datos</button>
+  <button role="tab" id="tab-chart" aria-controls="panel-chart" aria-selected="false" tabindex="-1" data-i18n="tab_chart">Somatocarta</button>
+  <button role="tab" id="tab-groups" aria-controls="panel-groups" aria-selected="false" tabindex="-1" data-i18n="tab_groups">Grupos</button>
+  <button role="tab" id="tab-cats" aria-controls="panel-cats" aria-selected="false" tabindex="-1" data-i18n="tab_cats">Categorías</button>
+  <button role="tab" id="tab-long" aria-controls="panel-long" aria-selected="false" tabindex="-1" data-i18n="tab_long">Seguimiento</button>
+  <button role="tab" id="tab-layout" aria-controls="panel-layout" aria-selected="false" tabindex="-1" data-i18n="tab_layout">Figura compuesta</button>
+  <button role="tab" id="tab-export" aria-controls="panel-export" aria-selected="false" tabindex="-1" data-i18n="tab_export">Exportar</button>
+</nav>
+
+<main id="main">
+  <!-- DATA -->
+  <section id="panel-data" role="tabpanel" aria-labelledby="tab-data" class="panel">
+    <div class="grid-data">
+      <form id="form" class="card" novalidate autocomplete="off">
+        <h2 data-i18n="form_title">Nueva evaluación</h2>
+        <fieldset>
+          <legend data-i18n="form_athlete">Atleta y sesión</legend>
+          <div class="fields f-session">
+            <label><span data-i18n="athlete_id">ID</span><input name="athlete_id" required></label>
+            <label><span data-i18n="group">Grupo</span><input name="group" list="group-list" required><datalist id="group-list"></datalist></label>
+            <label><span data-i18n="date">Fecha</span><input name="date" type="date" required></label>
+            <label><span data-i18n="visit">Visita</span><input name="visit" type="number" min="1" step="1" value="1" required></label>
+            <label class="wide"><span data-i18n="position">Posición</span><input name="position"></label>
+          </div>
+        </fieldset>
+        <fieldset>
+          <legend data-i18n="form_measures">Medidas</legend>
+          <div id="measure-fields"></div>
+        </fieldset>
+        <div class="preview" id="preview" aria-live="polite"></div>
+        <div class="actions">
+          <button type="submit" class="primary" id="btn-save-next" data-i18n="save_next">Guardar y agregar otro</button>
+          <button type="button" id="btn-save" data-i18n="save">Guardar</button>
+          <button type="button" id="btn-clear" class="ghost" data-i18n="clear">Limpiar</button>
+        </div>
+        <p class="status" id="form-status" role="status"></p>
+        <p class="note" data-i18n="unit_note"></p>
+      </form>
+
+      <div class="stack">
+        <section class="card" aria-labelledby="h-project">
+          <h2 id="h-project" data-i18n="project_title">Proyecto local</h2>
+          <p class="note" data-i18n="project_help"></p>
+          <div class="actions">
+            <button type="button" id="btn-project-save" data-i18n="project_save">Guardar proyecto</button>
+            <label class="file-btn"><input type="file" id="file-project" accept=".somaproj,.json,application/json"><span data-i18n="project_open">Abrir proyecto</span></label>
+            <button type="button" id="btn-project-new" class="ghost" data-i18n="project_new">Nuevo proyecto</button>
+            <button type="button" id="btn-export-csv" class="ghost" data-i18n="export_data_csv">Exportar datos (CSV)</button>
+            <button type="button" id="btn-export-xlsx" class="ghost" data-i18n="export_data_xlsx">Exportar datos (XLSX)</button>
+          </div>
+          <p class="status" id="project-status" role="status"></p>
+        </section>
+        <section class="card" aria-labelledby="h-import">
+          <h2 id="h-import" data-i18n="import_title">Importar CSV o XLSX</h2>
+          <p class="note" data-i18n="import_help"></p>
+          <label class="fmt-select"><span data-i18n="fmt_label">Formato de entrada</span>
+            <select id="import-format">
+              <option value="auto" data-i18n="fmt_auto">Detectar automáticamente</option>
+              <option value="template" data-i18n="fmt_template">Plantilla de la app (medidas en bruto)</option>
+              <option value="somatotype" data-i18n="fmt_soma">Salida de SOMATOTYPE (datos procesados)</option>
+            </select></label>
+          <div class="actions">
+            <label class="file-btn"><input type="file" id="file-csv" accept=".csv,.txt,.xlsx,.soma,text/csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"><span data-i18n="import_choose">Elegir archivo CSV o XLSX</span></label>
+            <button type="button" id="btn-template" class="ghost" data-i18n="template_csv">Descargar plantilla CSV</button>
+            <button type="button" id="btn-template-xlsx" class="ghost" data-i18n="template_xlsx">Plantilla XLSX</button>
+            <button type="button" id="btn-demo" class="ghost" data-i18n="load_demo">Cargar ejemplo sintético</button>
+          </div>
+          <div id="import-preview"></div>
+        </section>
+        <section class="card" aria-labelledby="h-records">
+          <div class="row-between">
+            <h2 id="h-records" data-i18n="records_title">Evaluaciones guardadas</h2>
+            <button type="button" id="btn-delete-all" class="danger ghost" data-i18n="delete_all">Eliminar todo</button>
+          </div>
+          <p class="note" id="records-count"></p>
+          <label class="inline-check"><input type="checkbox" id="opt-review-only"> <span data-i18n="review_only"></span></label>
+          <div class="table-wrap" id="records"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+
+  <!-- CHART -->
+  <section id="panel-chart" role="tabpanel" aria-labelledby="tab-chart" class="panel" hidden>
+    <div class="grid-chart">
+      <aside class="card controls" aria-labelledby="h-filters">
+        <h2 id="h-filters" data-i18n="filters">Filtros</h2>
+        <fieldset><legend data-i18n="groups">Grupos</legend><div id="filter-groups" class="checks"></div></fieldset>
+        <label><span data-i18n="visits">Visitas</span>
+          <select id="filter-visit"></select></label>
+        <label><span data-i18n="ax_title">Rótulos de los ejes</span><select id="opt-axis">
+            <option value="full" data-i18n="ax_full">Palabra completa</option>
+            <option value="short" data-i18n="ax_short">Abreviatura (ENDO, MESO, ECTO)</option>
+            <option value="icons" data-i18n="ax_icons">Siluetas</option>
+            <option value="icons_short" data-i18n="ax_icons_short">Silueta y abreviatura</option>
+            <option value="none" data-i18n="ax_none">Sin rótulos</option></select></label>
+        <fieldset class="checks">
+          <label><input type="checkbox" id="opt-points" checked> <span data-i18n="show_points"></span></label>
+          <label><input type="checkbox" id="opt-means" checked> <span data-i18n="show_means"></span></label>
+          <label><input type="checkbox" id="opt-zones"> <span data-i18n="show_zones"></span></label>
+          <label><input type="checkbox" id="opt-labels"> <span data-i18n="show_labels"></span></label>
+        </fieldset>
+        <fieldset class="checks"><legend data-i18n="circles">Círculos de dispersión</legend>
+          <label><input type="checkbox" id="opt-circles"> <span data-i18n="show_circles"></span></label>
+          <label class="range"><span data-i18n="circle_opacity">Opacidad de los círculos</span><input type="range" id="opt-circle-op" min="0" max="0.6" step="0.02"></label>
+          <label class="range"><span data-i18n="inter_opacity">Opacidad de la intersección</span><input type="range" id="opt-inter-op" min="0" max="0.9" step="0.05"></label>
+        </fieldset>
+        <fieldset class="checks"><legend data-i18n="fs_title">Estadísticos en la figura</legend>
+          <label><input type="checkbox" data-fs="meanLabels"> <span data-i18n="fs_mean_labels"></span></label>
+          <label><input type="checkbox" data-fs="sam"> <span data-i18n="fs_sam"></span></label>
+          <label><input type="checkbox" data-fs="sanova"> <span data-i18n="fs_sanova_opt"></span></label>
+          <label><input type="checkbox" data-fs="chi"> <span data-i18n="fs_chi_opt"></span></label>
+          <p class="note" data-i18n="fs_help"></p>
+        </fieldset>
+        <p class="note" id="visible-n"></p>
+        <div id="legend" class="legend"></div>
+        <details class="style-panel" id="style-panel">
+          <summary data-i18n="style_title">Estilo por grupo</summary>
+          <div class="actions">
+            <button type="button" class="ghost mini" id="preset-color" data-i18n="preset_color">Un símbolo, distintos colores</button>
+            <button type="button" class="ghost mini" id="preset-shape" data-i18n="preset_shape">Un color, distintas formas</button>
+            <button type="button" class="ghost mini" id="preset-reset" data-i18n="preset_reset">Restablecer</button>
+          </div>
+          <label><span data-i18n="mean_mode">Marcador de la media</span><select id="mean-mode">
+            <option value="size_ring" data-i18n="mm_size_ring">Mayor tamaño y borde adicional</option>
+            <option value="size" data-i18n="mm_size">Mayor tamaño</option>
+            <option value="ring" data-i18n="mm_ring">Borde adicional</option></select></label>
+          <label class="inline-check"><input type="checkbox" id="opt-grey"> <span data-i18n="grey_preview">Vista previa en escala de grises</span></label>
+          <div id="style-groups"></div>
+        </details>
+      </aside>
+      <div class="card chart-card">
+        <div class="row-between">
+          <div class="seg" role="group" aria-label="2D / 3D">
+            <button id="view-2d" aria-pressed="true" data-i18n="view_2d">2D</button>
+            <button id="view-3d" aria-pressed="false" data-i18n="view_3d">3D</button>
+          </div>
+          <div class="seg" id="ctl-3d" hidden>
+            <button id="zoom-in" data-i18n="zoom_in" aria-label="+">+</button>
+            <button id="zoom-out" data-i18n="zoom_out" aria-label="−">−</button>
+            <button id="reset-view" data-i18n="reset_view">Restablecer vista</button>
+          </div>
+        </div>
+        <div class="canvas-box">
+          <canvas id="c2d" role="img" aria-label="Somatocarta 2D"></canvas>
+          <canvas id="c3d" role="img" aria-label="Somatotipo 3D" tabindex="0" hidden></canvas>
+        </div>
+        <div id="chart-stats" class="chart-stats" aria-live="polite"></div>
+        <p class="note" id="chart-help"></p>
+        <div id="selection" class="selection" aria-live="polite"></div>
+        <div id="overlap-out"></div>
+      </div>
+    </div>
+  </section>
+  <!-- GROUPS -->
+  <section id="panel-groups" role="tabpanel" aria-labelledby="tab-groups" class="panel" hidden>
+    <div class="grid-chart">
+      <aside class="card controls" aria-labelledby="h-gopts">
+        <h2 id="h-gopts" data-i18n="cmp_options">Opciones</h2>
+        <p class="note" data-i18n="cmp_filters_note"></p>
+        <label><span data-i18n="cmp_rule">Evaluación por atleta</span><select id="cmp-rule"></select></label>
+        <label><span data-i18n="cmp_df">Grados de libertad SANOVA</span><select id="cmp-df">
+          <option value="carter" data-i18n="df_carter">Carter (k−1, N−k)</option>
+          <option value="cressie" data-i18n="df_cressie">Cressie et al. (3(k−1), 3(N−k))</option></select></label>
+        <fieldset><legend data-i18n="mt_title">Tabla maestra</legend>
+          <label><span data-i18n="mt_by">Comparar por</span><select id="mt-by">
+            <option value="group" data-i18n="mt_by_group">grupo</option>
+            <option value="position" data-i18n="mt_by_position">posición</option>
+            <option value="group_position" data-i18n="mt_by_group_position">grupo y posición</option></select></label>
+          <label><span data-i18n="mt_alpha">Nivel de significación (α)</span><select id="mt-alpha">
+            <option value="0.05">0,05</option><option value="0.01">0,01</option></select></label>
+          <label><span data-i18n="mt_min">n mínimo por columna</span><input type="number" id="mt-min" min="2" max="100" step="1"></label>
+        </fieldset>
+        <fieldset><legend data-i18n="decimals">Decimales</legend>
+          <div class="fields">
+            <label><span data-i18n="dec_mean">Medias</span><input type="number" id="dec-mean" min="0" max="4" step="1"></label>
+            <label><span data-i18n="dec_sd">DE</span><input type="number" id="dec-sd" min="0" max="4" step="1"></label>
+            <label><span data-i18n="dec_stat">Estadísticos</span><input type="number" id="dec-stat" min="0" max="4" step="1"></label>
+            <label><span data-i18n="dec_p">p</span><input type="number" id="dec-p" min="2" max="4" step="1"></label>
+          </div></fieldset>
+      </aside>
+      <div class="stack" id="cmp-out" aria-live="polite"></div>
+    </div>
+  </section>
+  <!-- CATEGORIES -->
+  <section id="panel-cats" role="tabpanel" aria-labelledby="tab-cats" class="panel" hidden>
+    <div class="grid-chart">
+      <aside class="card controls" aria-labelledby="h-copts">
+        <h2 id="h-copts" data-i18n="cmp_options">Opciones</h2>
+        <p class="note" data-i18n="cat_rule_note"></p>
+        <fieldset><legend data-i18n="class_rule">Regla de clasificación</legend>
+          <label><span data-i18n="class_precision">Precisión</span><select id="cat-precision">
+            <option value="full" data-i18n="class_prec_full_opt">Componentes sin redondear (como SOMATOTYPE)</option>
+            <option value="1" data-i18n="class_prec_1_opt">Componentes redondeados a 0,1</option></select></label>
+          <label><span data-i18n="class_precedence">Orden de las reglas</span><select id="cat-precedence">
+            <option value="manual" data-i18n="class_ord_manual_opt">Manual de Carter (2002): central primero</option>
+            <option value="somatotype" data-i18n="class_ord_soma_opt">Compatible con SOMATOTYPE: pareja antes que central</option></select></label>
+        </fieldset>
+        <label><span data-i18n="cat_mc">p por Monte Carlo</span><select id="cat-mc">
+          <option value="auto" data-i18n="mc_auto">Automático (esperados bajos)</option>
+          <option value="always" data-i18n="mc_always">Siempre</option>
+          <option value="never" data-i18n="mc_never">Nunca</option></select></label>
+        <label><span data-i18n="mc_b">Simulaciones (B)</span><input type="number" id="cat-b" min="1000" max="200000" step="1000"></label>
+        <label><span data-i18n="mc_seed">Semilla</span><input type="number" id="cat-seed" min="1" step="1"></label>
+        <label><span data-i18n="dec_pct">Decimales de %</span><input type="number" id="cat-dec" min="0" max="2" step="1"></label>
+        <fieldset><legend data-i18n="zm_title">Somatocarta de categorías</legend>
+          <label><span data-i18n="zm_panel">Paneles</span><select id="zm-panel"></select></label>
+          <label><span data-i18n="zm_labels">Valores en cada zona</span><select id="zm-labels">
+            <option value="pct_n" data-i18n="zm_lab_pct_n">% y n</option>
+            <option value="pct" data-i18n="zm_lab_pct">Solo %</option>
+            <option value="n" data-i18n="zm_lab_n">Solo n</option>
+            <option value="none" data-i18n="zm_lab_none">Ninguno</option></select></label>
+          <div class="checks">
+            <label><input type="checkbox" id="zm-empty"> <span data-i18n="zm_empty">Mostrar zonas vacías (0)</span></label>
+            <label><input type="checkbox" id="zm-points"> <span data-i18n="zm_points">Superponer individuos</span></label>
+          </div>
+        </fieldset>
+      </aside>
+      <div class="stack" id="cat-out" aria-live="polite"></div>
+    </div>
+  </section>
+  <!-- LONGITUDINAL -->
+  <section id="panel-long" role="tabpanel" aria-labelledby="tab-long" class="panel" hidden>
+    <div class="grid-chart">
+      <aside class="card controls" aria-labelledby="h-long">
+        <h2 id="h-long" data-i18n="long_title">Seguimiento</h2>
+        <label><span data-i18n="long_search">Buscar atleta (ID)</span><input id="long-id" list="long-ids" autocomplete="off"><datalist id="long-ids"></datalist></label>
+        <p class="note" id="long-count"></p>
+        <fieldset><legend data-i18n="trans_title">Matriz de transición</legend>
+          <div class="fields">
+            <label><span data-i18n="trans_from">Desde</span><select id="trans-a"></select></label>
+            <label><span data-i18n="trans_to">Hasta</span><select id="trans-b"></select></label>
+          </div></fieldset>
+      </aside>
+      <div class="stack">
+        <div class="card chart-card">
+          <div class="row-between">
+            <div class="seg" role="group" aria-label="2D / 3D">
+              <button id="lview-2d" aria-pressed="true" data-i18n="view_2d">2D</button>
+              <button id="lview-3d" aria-pressed="false" data-i18n="view_3d">3D</button>
+            </div>
+            <label class="inline-check" id="lfit-wrap"><input type="checkbox" id="lfit" checked> <span data-i18n="fit_track">Ajustar a la trayectoria</span></label>
+            <button id="lreset-view" class="ghost" data-i18n="reset_view" hidden>Restablecer vista</button>
+          </div>
+          <div class="canvas-box">
+            <canvas id="l2d" role="img" aria-label="Trayectoria 2D"></canvas>
+            <canvas id="l3d" role="img" aria-label="Trayectoria 3D" tabindex="0" hidden></canvas>
+          </div>
+        </div>
+        <div id="long-out" class="stack" aria-live="polite"></div>
+      </div>
+    </div>
+  </section>
+  <!-- LAYOUT (composite figure) -->
+  <section id="panel-layout" role="tabpanel" aria-labelledby="tab-layout" class="panel" hidden>
+    <div class="grid-chart">
+      <aside class="card controls" aria-labelledby="h-lay">
+        <h2 id="h-lay" data-i18n="lay_title">Figura compuesta</h2>
+        <p class="note" data-i18n="lay_help"></p>
+        <label><span data-i18n="lay_preset">Plantilla</span><select id="lay-preset">
+          <option value="compare" data-i18n="lay_p_compare">Medias + todos los datos + distribución por grupo</option>
+          <option value="overview" data-i18n="lay_p_overview">Todos los datos (ancho) + distribución por grupo</option>
+          <option value="dist" data-i18n="lay_p_dist">Solo distribución por grupo</option>
+          <option value="single" data-i18n="lay_p_single">Todos los datos + distribución total</option></select></label>
+        <button type="button" class="ghost" id="lay-apply" data-i18n="lay_apply">Aplicar plantilla</button>
+        <fieldset><legend data-i18n="lay_grid">Cuadrícula</legend>
+          <div class="fields">
+            <label><span data-i18n="lay_cols">Columnas</span><input type="number" id="lay-cols" min="1" max="4" step="1"></label>
+            <label><span data-i18n="exp_width">Ancho final (cm)</span><input type="number" id="lay-cm" min="6" max="30" step="0.5"></label>
+            <label><span data-i18n="lay_font">Letra (pt)</span><input type="number" id="lay-font" min="5" max="12" step="0.5"></label>
+            <label><span data-i18n="lay_letters">Letras</span><select id="lay-letters"><option value="A">A, B, C</option><option value="(A)">(A), (B)</option><option value="a">a, b, c</option><option value="none" data-i18n="lay_none">Ninguna</option></select></label>
+          </div></fieldset>
+        <label><span data-i18n="ax_title">Rótulos de los ejes</span><select id="lay-axis">
+            <option value="full" data-i18n="ax_full">Palabra completa</option>
+            <option value="short" data-i18n="ax_short">Abreviatura (ENDO, MESO, ECTO)</option>
+            <option value="icons" data-i18n="ax_icons">Siluetas</option>
+            <option value="icons_short" data-i18n="ax_icons_short">Silueta y abreviatura</option>
+            <option value="none" data-i18n="ax_none">Sin rótulos</option></select></label>
+        <fieldset class="checks">
+          <label><input type="checkbox" id="lay-legend"> <span data-i18n="lay_legend">Leyenda común de grupos</span></label>
+          <label><input type="checkbox" id="lay-meanlabels"> <span data-i18n="fs_mean_labels"></span></label>
+          <label><input type="checkbox" id="lay-zones"> <span data-i18n="show_zones"></span></label>
+          <label><input type="checkbox" id="lay-shade"> <span data-i18n="lay_shade">Sombrear zonas en la distribución</span></label>
+          <label><input type="checkbox" id="lay-empty"> <span data-i18n="zm_empty"></span></label>
+        </fieldset>
+        <p class="note" data-i18n="lay_data_note"></p>
+      </aside>
+      <div class="stack">
+        <section class="card">
+          <div class="row-between"><h2 data-i18n="lay_panels">Paneles</h2><button type="button" class="ghost mini" id="lay-add" data-i18n="lay_add">Agregar panel</button></div>
+          <div id="lay-panels" class="lay-panels"></div>
+        </section>
+        <section class="card">
+          <div class="row-between"><h2 data-i18n="lay_preview">Vista previa</h2>
+            <span class="actions"><button class="ghost mini" data-lay="svg">SVG</button><button class="ghost mini" data-lay="png">PNG</button><button class="ghost mini" data-lay="tiff">TIFF</button></span></div>
+          <p class="note" id="lay-size"></p>
+          <div id="lay-preview" class="lay-preview"></div>
+        </section>
+        <section class="card">
+          <div class="row-between"><h3 class="cap" data-i18n="cap_title">Texto para la leyenda de la figura</h3><button type="button" class="ghost mini" id="lay-copy" data-i18n="copy">Copiar</button></div>
+          <textarea id="lay-cap" rows="4" readonly></textarea>
+        </section>
+      </div>
+    </div>
+  </section>
+  <!-- EXPORT -->
+  <section id="panel-export" role="tabpanel" aria-labelledby="tab-export" class="panel" hidden>
+    <div class="grid-chart">
+      <aside class="card controls" aria-labelledby="h-exp">
+        <h2 id="h-exp" data-i18n="exp_title">Exportar</h2>
+        <p class="note" data-i18n="exp_help"></p>
+        <fieldset><legend data-i18n="exp_figs">Figuras</legend>
+          <div class="fields">
+            <label><span data-i18n="exp_width">Ancho final (cm)</span><input type="number" id="exp-cm" min="4" max="30" step="0.5"></label>
+            <label><span data-i18n="exp_dpi">Resolución (ppp)</span><select id="exp-dpi"><option>300</option><option>600</option></select></label>
+          </div>
+          <p class="note" id="exp-size"></p>
+        </fieldset>
+        <button type="button" class="primary" id="btn-manuscript" data-i18n="exp_manuscript">Exportar para manuscrito (ZIP)</button>
+        <p class="status" id="exp-status" role="status"></p>
+      </aside>
+      <div class="stack">
+        <section class="card">
+          <h2 data-i18n="exp_figs">Figuras</h2>
+          <div class="exp-grid">
+            <span data-i18n="exp_fig2d">Somatocarta 2D</span>
+            <span class="actions"><button class="ghost mini" data-fig="2d" data-fmt="svg">SVG</button><button class="ghost mini" data-fig="2d" data-fmt="png">PNG</button><button class="ghost mini" data-fig="2d" data-fmt="tiff">TIFF</button></span>
+            <span data-i18n="exp_fig3d">Vista 3D</span>
+            <span class="actions"><button class="ghost mini" data-fig="3d" data-fmt="png">PNG</button><button class="ghost mini" data-fig="3d" data-fmt="tiff">TIFF</button></span>
+            <span data-i18n="exp_bars">Barras de categorías</span>
+            <span class="actions"><button class="ghost mini" data-fig="bars" data-fmt="svg">SVG</button><button class="ghost mini" data-fig="bars" data-fmt="png">PNG</button><button class="ghost mini" data-fig="bars" data-fmt="tiff">TIFF</button></span>
+            <span data-i18n="exp_zones">Somatocarta de categorías</span>
+            <span class="actions"><button class="ghost mini" data-fig="zones" data-fmt="svg">SVG</button><button class="ghost mini" data-fig="zones" data-fmt="png">PNG</button><button class="ghost mini" data-fig="zones" data-fmt="tiff">TIFF</button></span>
+          </div>
+        </section>
+        <section class="card">
+          <div class="row-between"><h2 data-i18n="exp_tables">Tablas</h2>
+            <span class="actions"><button class="ghost mini" id="btn-tab-docx">DOCX</button><button class="ghost mini" id="btn-tab-xlsx">XLSX</button><button class="ghost mini" id="btn-tab-csv">CSV</button></span></div>
+          <div id="exp-tables"></div>
+        </section>
+      </div>
+    </div>
+  </section>
+</main>
+<footer class="foot"><p data-i18n="privacy"></p><p data-i18n="footer"></p><p class="ver">v<span id="ver"></span></p></footer>
+<script type="module" src="src/ui/app.js"></script>
+</body>
+</html>

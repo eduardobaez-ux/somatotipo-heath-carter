@@ -1,0 +1,8 @@
+{
+"categories": ["balanced_mesomorph","ectomorphic_mesomorph","endomorphic_mesomorph","mesomorph_ectomorph"],
+"groups": ["Equipo A","Equipo B","Equipo C"],
+"counts": [[3,6,1],[2,3,0],[9,3,14],[1,3,0]],
+"x2":             17.1, "df": 6, "p": 0.00892267102100257, "cramer_v": 0.435889894354067,
+"mc_p_B100000": 0.004959950400496,
+"R_version": "R version 4.6.2 (2026-10-29)"
+}

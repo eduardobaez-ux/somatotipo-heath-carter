@@ -1,0 +1,6 @@
+athlete_id,group,date,visit,position,height_cm,mass_kg,triceps_mm,subscapular_mm,supraspinale_mm,calf_skinfold_mm,arm_girth_flexed_cm,calf_girth_cm,humerus_breadth_cm,femur_breadth_cm
+F001,Equipo A,2025-01-10,1,volante,178.5,69.2,6.4,7.1,4.6,5.2,33.9,37.6,7.20,9.85
+F001,Equipo A,2025-11-10,3,volante,178.5,66.0,6.0,6.5,4.2,5.0,33.5,37.2,7.20,9.85
+F001,Equipo A,2025-05-10,2,volante,178.5,71.5,6.2,7.0,4.5,5.1,35.0,37.9,7.20,9.85
+B188,Equipo B,2025-01-12,1,,170.7,52.6,15.0,8.8,6.0,12.4,24.9,33.1,6.10,8.65
+X010,Equipo B,2025-01-12,1,,175.0,72.0,9.0,10.0,7.0,7.0,34.0,37.0,7.00,10.00
