@@ -8,7 +8,7 @@
   "homepage": "https://github.com/eduardobaez-ux/somatotipo-heath-carter#readme",
   "bugs": "https://github.com/eduardobaez-ux/somatotipo-heath-carter/issues",
   "scripts": {
-    "test": "node --test \"tests/unit/*.test.js\"",
+    "test": "node tools/run_tests.mjs",
     "serve": "python3 tools/serve.py 8765",
     "audit": "node tools/audit.mjs"
   }
