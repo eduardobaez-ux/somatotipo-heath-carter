@@ -4,6 +4,8 @@
 
 Open-source web application to **calculate, visualise and compare the Heath–Carter anthropometric somatotype** for individuals and large samples. It is written in dependency-free HTML, CSS and JavaScript. All data are processed **locally in the browser**; nothing is sent to a server.
 
+**Live demo:** https://eduardobaez-ux.github.io/somatotipo-heath-carter/ (nothing to install; data are processed in the browser and never sent to a server).
+
 ## Features
 - **Data entry**
   - Form with units, validation and live somatotype; "Save and add another" keeps group and date.

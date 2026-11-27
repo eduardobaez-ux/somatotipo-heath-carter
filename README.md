@@ -4,6 +4,8 @@
 
 Aplicación web de código abierto para **calcular, visualizar y comparar el somatotipo antropométrico Heath–Carter** en individuos y en muestras grandes. Está hecha con HTML, CSS y JavaScript sin dependencias. Todos los datos se procesan **localmente en el navegador**: nada se envía a un servidor.
 
+**Demo en línea:** https://eduardobaez-ux.github.io/somatotipo-heath-carter/ (sin instalación; los datos se procesan en el navegador y no se envían a ningún servidor).
+
 ## Funciones
 - **Ingreso de datos**
   - Formulario con unidades, validación y somatotipo calculado antes de guardar; «Guardar y agregar otro» conserva el grupo y la fecha.
