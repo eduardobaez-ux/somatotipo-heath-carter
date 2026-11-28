@@ -39,7 +39,7 @@ La aplicación usa módulos ES, así que necesita un servidor estático. Por eje
 python3 tools/serve.py 8765
 ```
 
-Luego se abre http://127.0.0.1:8765/. También funciona en GitHub Pages u otro alojamiento estático, sin compilación.
+Luego se abre http://127.0.0.1:8765/. También hay lanzadores que inician el servidor y abren el navegador: `tools/abrir_somatotipo.sh` en Linux (`--stop` lo detiene) y `tools/abrir_somatotipo.bat` en Windows; el icono está en `assets/` (PNG e ICO). También funciona en GitHub Pages u otro alojamiento estático, sin compilación.
 
 Para empezar, la pestaña **Datos** tiene las **plantillas** (`templates/plantilla_somatotipo.csv` y `.xlsx`, con diccionario bilingüe) y un **ejemplo sintético**.
 
