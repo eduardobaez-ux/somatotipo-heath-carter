@@ -13,7 +13,12 @@ import { classify, setClassificationRule, getClassificationRule } from '../core/
 import { syntheticSample } from '../core/synthetic.js';
 import { toCSV } from '../io/csv.js';
 import { writeXlsx } from '../io/xlsx.js';
-import { readTabular, readInput, serializeProject, parseProject, problemRows } from '../io/project.js';
+import { readTabular, readInput, serializeProject, parseProject, problemRows, validateTable } from '../io/project.js';
+import { decimalAge, AGE_TOLERANCE } from '../core/age.js';
+import { addPreset, makeField, moveField, sortedDefs, isCategorical, labelOf, findOption, ensureOption, migrateProject, enrich, applyFilters, regroup,
+  crossTab, athleteConflicts, setAthleteValue, athleteProfile, athleteKeys, categoryOf, parseFieldValue, MISSING, PREFER_NOT } from '../core/fields.js';
+import { TARGET_KEYS, mapHeader } from '../core/headers.js';
+import { buildMasterTemplate, templateColumns, optionalColumns, defaultTemplateCfg } from '../io/template.js';
 import { convertSomaEntries, GROUP_SOURCES } from '../io/somaformat.js';
 import { loadStored, saveStored } from './storage.js';
 import { makeT, fmtNum, fmtDate, fmtSoma } from './i18n.js';
@@ -33,7 +38,7 @@ import { pxForCm, setPngDpi, encodeTiff } from '../io/raster.js';
 import { Chart2D } from './chart2d.js';
 import { Chart3D } from './chart3d.js';
 
-export const VERSION = '0.11.0';
+export const VERSION = '0.12.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -43,11 +48,28 @@ const state = {
   settings: { lang: 'es', exportLang: 'es', view: '2d', groupsOff: [], visit: 'all',
     showPoints: true, showMeans: true, showZones: false, showLabels: false, styles: {},
     showCircles: false, circleOpacity: 0.12, interOpacity: 0.35, meanMode: 'size_ring', grey: false,
-    classPrecision: 'full', classPrecedence: 'manual' },
-  editing: null, pendingImport: null,
+    classPrecision: 'full', classPrecedence: 'manual', fieldDefs: [], filters: {}, groupBy: 'group' },
+  editing: null, pendingImport: null, rev: 0,
 };
 state.settings.reviewOnly = false;
-const persist = () => saveStored(serializeProject({ records: state.records, settings: state.settings, appVersion: VERSION }));
+const persist = () => { state.rev++; saveStored(serializeProject({ records: state.records, settings: state.settings, appVersion: VERSION })); };
+/** Project field definitions (stable ids; see core/fields.js). */
+const defs = () => (state.settings.fieldDefs ??= []);
+const activeDefs = () => sortedDefs(defs(), { activeOnly: true });
+const catDefs = () => activeDefs().filter(isCategorical);
+/** Derived values (decimal age, position alias) for every record. */
+function refreshDerived() { for (const r of state.records) enrich(r, defs()); }
+/** Is the current grouping a sensitive field (aggregated categories only, no individual labels)? */
+const sensitiveGrouping = () => !!defs().find(d => d.id === state.settings.groupBy && d.sensitive);
+let scopeCache = null;
+/** Records used by every analysis: characteristic filters, then grouping by a field (the group filter is applied by each view). */
+function scoped() {
+  const key = `${state.rev}|${state.records.length}|${state.settings.lang}|${JSON.stringify([state.settings.filters, state.settings.groupBy])}`;
+  if (scopeCache?.key === key) return scopeCache.rows;
+  const rows = regroup(applyFilters(state.records, state.settings.filters ?? {}, defs()), state.settings.groupBy, defs(), t('missing_value'));
+  scopeCache = { key, rows };
+  return rows;
+}
 let t = makeT(state.settings.lang);
 const tx = () => makeT(state.settings.exportLang); // export-language translator
 /** Axis label options (mode + full words + abbreviations) in language T. */
@@ -62,7 +84,7 @@ function applyI18n() {
   document.querySelectorAll('[data-i18n]').forEach(el => { el.textContent = t(el.dataset.i18n); });
   $('lang-ui').value = state.settings.lang; $('lang-export').value = state.settings.exportLang;
   $('ver').textContent = VERSION;
-  renderMeasureFields(); renderPreview(); renderRecords(); renderFilters(); renderChart(); renderGroups(); renderCats(); renderLong();
+  renderMeasureFields(); renderFieldInputs(); renderPreview(); renderFieldsCard(); renderTemplateCfg(); renderExportCols(); renderRecords(); renderFilters(); renderChart(); renderGroups(); renderCats(); renderLong();
   if (state.pendingImport) renderImportPreview();
 }
 $('lang-ui').addEventListener('change', e => { state.settings.lang = e.target.value; persist(); applyI18n(); });
@@ -114,11 +136,56 @@ function renderMeasureFields() {
 }
 function readForm() {
   const o = {};
-  for (const k of COLUMNS) { const el = form.elements[k]; if (el) o[k] = el.value; }
+  for (const k of [...COLUMNS, 'birth_date']) { const el = form.elements[k]; if (el) o[k] = el.value; }
+  for (const el of form.querySelectorAll('[data-field]')) o['f:' + el.dataset.field] = el.value;
   return o;
 }
+/** Inputs of the active project fields (athlete-level fields are marked). Values are kept across re-renders. */
+function renderFieldInputs() {
+  const keep = Object.fromEntries([...form.querySelectorAll('[data-field]')].map(el => [el.dataset.field, el.value]));
+  const known = id => [...new Set(state.records.map(r => r.fields?.[id]).filter(v => v != null && v !== ''))].sort((a, b) => String(a).localeCompare(String(b)));
+  $('field-inputs').innerHTML = activeDefs().map(d => {
+    const lab = `${esc(d.name)}${d.scope === 'athlete' ? ` <span class="note">(${esc(t('scope_athlete_s'))})</span>` : ''}`;
+    const id = `fi-${d.id}`;
+    const input = d.type === 'select'
+      ? `<select id="${id}" data-field="${esc(d.id)}" aria-describedby="m-f:${esc(d.id)}"><option value="">—</option>${d.options.map(o => `<option value="${esc(o.id)}">${esc(o.label)}</option>`).join('')}</select>`
+      : d.type === 'number' ? `<input id="${id}" data-field="${esc(d.id)}" inputmode="decimal" aria-describedby="m-f:${esc(d.id)}">`
+      : `<input id="${id}" data-field="${esc(d.id)}" list="dl-${esc(d.id)}" aria-describedby="m-f:${esc(d.id)}"><datalist id="dl-${esc(d.id)}">${known(d.id).map(v => `<option value="${esc(v)}">`).join('')}</datalist>`;
+    return `<label for="${id}"><span>${lab}</span>${input}<span class="field-msg" id="m-f:${esc(d.id)}"></span></label>`;
+  }).join('');
+  for (const [k, v] of Object.entries(keep)) { const el = form.querySelector(`[data-field="${CSS.escape(k)}"]`); if (el) el.value = v; }
+}
+/** Live decimal age (birth date + assessment date), or the reason it cannot be calculated. */
+function renderAgePreview() {
+  const b = form.elements.birth_date.value, d = form.elements.date.value, L = state.settings.lang;
+  const a = decimalAge(b, d);
+  $('age-preview').textContent = a == null ? (b || d ? t('age_needs_both') : '') : Number.isNaN(a) ? t('err_invalid_date') : a < 0 ? t('err_birth_after_eval') : t('age_preview', { a: fmtNum(a, L, 2) });
+  $('age-preview').className = 'note age-preview' + (Number.isFinite(a) && a < 0 || Number.isNaN(a) ? ' field-msg' : '');
+}
+/** When the ID belongs to a known athlete: fill birth date and athlete-level fields, suggest the next visit. */
+function prefillAthlete() {
+  if (state.editing) return;
+  const id = form.elements.athlete_id.value.trim(); if (!id) return;
+  const mine = state.records.filter(r => r.athlete_id === id); if (!mine.length) return;
+  const prof = athleteProfile(state.records, id, defs());
+  const filled = [];
+  if (prof.birth_date && !form.elements.birth_date.value) { form.elements.birth_date.value = prof.birth_date; filled.push(t('birth_date')); }
+  for (const [k, v] of Object.entries(prof)) if (k.startsWith('f:')) {
+    const el = form.querySelector(`[data-field="${CSS.escape(k.slice(2))}"]`); if (el && !el.value) { el.value = v; filled.push(defs().find(d => d.id === k.slice(2))?.name ?? k); }
+  }
+  if (form.elements.visit.value === '1' || !form.elements.visit.value) form.elements.visit.value = String(Math.max(...mine.map(r => r.visit)) + 1);
+  if (!form.elements.group.value) form.elements.group.value = mine[mine.length - 1].group;
+  $('form-status').textContent = t('athlete_known', { n: mine.length, f: filled.join(', ') || '—' });
+  renderPreview();
+}
+form.elements.athlete_id.addEventListener('change', prefillAthlete);
 function fieldMessages(v, { showMissing }) {
-  for (const k of COLUMNS) {
+  for (const el of form.querySelectorAll('[data-field]')) {
+    const k = 'f:' + el.dataset.field, err = v.errors.find(e => e.field === k), msg = $(`m-${k}`);
+    el.setAttribute('aria-invalid', err ? 'true' : 'false');
+    if (msg) msg.textContent = err ? t('err_' + err.code) : '';
+  }
+  for (const k of [...COLUMNS, 'birth_date']) {
     const el = form.elements[k]; if (!el) continue;
     const err = v.errors.find(e => e.field === k && (showMissing || e.code !== 'missing'));
     const warn = v.warnings.find(w => w.field === k);
@@ -129,7 +196,8 @@ function fieldMessages(v, { showMissing }) {
   }
 }
 function renderPreview() {
-  const v = validateRecord(readForm(), {});
+  renderAgePreview();
+  const v = validateRecord(readForm(), { fieldDefs: defs() });
   fieldMessages(v, { showMissing: false });
   const box = $('preview');
   const measuresOk = !v.errors.some(e => MEASURES.some(m => m.key === e.field));
@@ -148,19 +216,37 @@ function renderPreview() {
 form.addEventListener('input', renderPreview);
 
 function save(next) {
-  const v = validateRecord(readForm(), {});
+  const v = validateRecord(readForm(), { fieldDefs: defs() });
   fieldMessages(v, { showMissing: true });
   if (!v.ok) { const first = form.querySelector('[aria-invalid="true"]'); first?.focus(); $('form-status').textContent = ''; return; }
   const rec = { ...v.record, uid: state.editing ?? newUid(), source: state.editing ? (state.records.find(r => r.uid === state.editing)?.source ?? 'manual') : 'manual' };
+  // athlete-level values (birth date, athlete fields): one value per athlete, kept on every visit
+  const others = state.records.filter(r => r.athlete_id === rec.athlete_id && r.uid !== rec.uid);
+  const prof = athleteProfile(others, rec.athlete_id, defs());
+  const sync = [];
+  for (const k of athleteKeys(defs())) {
+    const mine = k === 'birth_date' ? rec.birth_date : rec.fields?.[k.slice(2)];
+    const theirs = prof[k];
+    if ((mine == null || mine === '') && theirs != null) { if (k === 'birth_date') rec.birth_date = theirs; else rec.fields[k.slice(2)] = theirs; continue; }
+    if (mine == null || mine === '' || theirs == null || String(mine) === String(theirs)) { if (mine != null && mine !== '' && others.length) sync.push([k, mine]); continue; }
+    const name = k === 'birth_date' ? t('birth_date') : defs().find(d => d.id === k.slice(2))?.name;
+    const show = x => k === 'birth_date' ? fmtDate(x, state.settings.lang) : labelOf(defs().find(d => d.id === k.slice(2)), x);
+    if (confirm(t('confirm_athlete_value', { f: name, id: rec.athlete_id, old: show(theirs), new: show(mine), n: others.length }))) sync.push([k, mine]);
+    else if (k === 'birth_date') rec.birth_date = theirs; else rec.fields[k.slice(2)] = theirs;
+  }
+  for (const [k, val] of sync) setAthleteValue(others, rec.athlete_id, k, val);
+  enrich(rec, defs());
   const dup = check(makeIndex(state.records, r => r.uid), rec, { ignoreRef: rec.uid });
   rec.review = dup ? [dup.code] : []; rec.reviewed = false;
   if (state.editing) state.records = state.records.map(r => r.uid === rec.uid ? rec : r);
   else state.records.push(rec);
   const msg = (state.editing ? t('updated_ok') : t('saved_ok')) + (dup ? ` ⚠ ${t(dup.code)} (${t('dup_existing')}).` : '');
   state.editing = null; setEditMode(false);
-  persist(); renderRecords(); renderFilters(); renderChart();
+  refreshDerived(); persist(); renderRecords(); renderFilters(); renderChart(); renderFieldInputs();
   if (next) {
-    for (const k of ['athlete_id', 'position', ...MEASURES.map(m => m.key)]) form.elements[k].value = '';
+    for (const k of ['athlete_id', 'birth_date', ...MEASURES.map(m => m.key)]) form.elements[k].value = '';
+    for (const el of form.querySelectorAll('[data-field]')) el.value = '';
+    form.elements.visit.value = '1';
     renderPreview(); fieldMessages(validateRecord(readForm(), {}), { showMissing: false });
     form.elements.athlete_id.focus();
   }
@@ -179,8 +265,9 @@ function setEditMode(on) {
 function editRecord(uid) {
   const r = state.records.find(x => x.uid === uid); if (!r) return;
   state.editing = uid; setEditMode(true);
-  for (const k of ['athlete_id', 'group', 'date', 'visit', 'position']) form.elements[k].value = r[k] ?? '';
+  for (const k of ['athlete_id', 'group', 'date', 'visit', 'birth_date']) form.elements[k].value = r[k] ?? '';
   for (const m of MEASURES) form.elements[m.key].value = r.measures?.[m.key] ?? '';
+  for (const el of form.querySelectorAll('[data-field]')) el.value = r.fields?.[el.dataset.field] ?? '';
   renderPreview(); selectTab('tab-data'); form.elements.athlete_id.focus();
 }
 
@@ -192,10 +279,12 @@ function renderRecords() {
   const base = state.settings.reviewOnly ? R.filter(r => r.review?.length && !r.reviewed) : R;
   const rows = base.slice().sort((a, b) => a.group.localeCompare(b.group) || a.athlete_id.localeCompare(b.athlete_id) || a.date.localeCompare(b.date) || a.visit - b.visit);
   const shown = rows.slice(0, 1000);
-  $('records').innerHTML = `<table><thead><tr><th>${esc(t('athlete_id'))}</th><th>${esc(t('group'))}</th><th>${esc(t('date'))}</th><th>${esc(t('visit'))}</th>
+  const AD = activeDefs();
+  const ageCell = r => Number.isFinite(r.age) ? `${fmtNum(r.age, L, 2)}${r.ageSource === 'reported' ? ` <span class="flag" title="${esc(t('age_reported_title'))}">${esc(t('age_reported_badge'))}</span>` : ''}${r.ageIssue === 'age_mismatch' ? ` <span class="flag" title="${esc(t('age_mismatch_title', { r: fmtNum(r.age_reported, L, 2), tol: fmtNum(AGE_TOLERANCE, L, 1) }))}">≠</span>` : ''}` : '';
+  $('records').innerHTML = `<table><thead><tr><th>${esc(t('athlete_id'))}</th><th>${esc(t('group'))}</th><th>${esc(t('date'))}</th><th>${esc(t('visit'))}</th><th>${esc(t('age_col'))}</th>${AD.map(d => `<th>${esc(d.name)}</th>`).join('')}
     <th>${esc(t('endo_s'))}</th><th>${esc(t('meso_s'))}</th><th>${esc(t('ecto_s'))}</th><th>${esc(t('category'))}</th><th></th></tr></thead><tbody>
     ${shown.map(r => `<tr class="${(r.review?.length && !r.reviewed) || r.flags?.some(f => f.endsWith('le_zero')) ? 'warn' : ''}">
-      <td>${esc(r.athlete_id)}</td><td>${esc(r.group)}</td><td>${esc(fmtDate(r.date, L))}</td><td class="num">${r.visit}</td>
+      <td>${esc(r.athlete_id)}</td><td>${esc(r.group)}</td><td>${esc(fmtDate(r.date, L))}</td><td class="num">${r.visit}</td><td class="num">${ageCell(r)}</td>${AD.map(d => `<td>${esc(labelOf(d, r.fields?.[d.id]))}</td>`).join('')}
       <td class="num">${fmtNum(r.endo, L)}</td><td class="num">${fmtNum(r.meso, L)}</td><td class="num">${fmtNum(r.ecto, L)}</td>
       <td>${esc(t('cat_' + r.category))}${r.componentSource === 'stored' ? ` <span class="flag" title="${esc(t('comp_stored'))}">${esc(t('stored_badge'))}</span>` : ''}${r.review?.length ? ` <span class="flag">${esc(t(r.review[0]))}${r.reviewed ? ' · ' + esc(t('reviewed')) : ''}</span>` : ''}</td>
       <td>${r.review?.length ? `<button class="mini ghost" data-rev="${r.uid}">${esc(t(r.reviewed ? 'unmark_reviewed' : 'mark_reviewed'))}</button> ` : ''}${r.measures ? `<button class="mini ghost" data-edit="${r.uid}">${esc(t('edit'))}</button> ` : ''}<button class="mini ghost danger" data-del="${r.uid}" aria-label="${esc(t('delete'))} ${esc(r.athlete_id)}">${esc(t('delete'))}</button></td></tr>`).join('')}
@@ -211,6 +300,144 @@ $('opt-review-only').addEventListener('change', e => { state.settings.reviewOnly
 $('btn-delete-all').addEventListener('click', () => {
   if (!state.records.length || !confirm(t('confirm_delete_all'))) return;
   state.records = []; persist(); renderRecords(); renderFilters(); renderChart();
+});
+
+// ---------------------------------------------------------------- project fields
+/** Records with a value for field `id`. */
+const usage = id => state.records.filter(r => r.fields?.[id] != null && r.fields[id] !== '').length;
+/** Athletes whose visits hold different values for an athlete-level field. */
+const athleteDisagreements = id => { const m = new Map(); for (const r of state.records) { const v = r.fields?.[id]; if (v == null || v === '') continue; if (!m.has(r.athlete_id)) m.set(r.athlete_id, new Set()); m.get(r.athlete_id).add(String(v)); } return [...m.values()].filter(x => x.size > 1).length; };
+function renderFieldsCard() {
+  const D = sortedDefs(defs());
+  $('pf-list').innerHTML = D.length ? D.map((d, i) => {
+    const n = usage(d.id), dis = d.scope === 'athlete' ? athleteDisagreements(d.id) : 0;
+    const typeLocked = n > 0 && d.type === 'number';
+    const types = ['select', 'text', 'number'].filter(x => !n || x === d.type || (d.type !== 'number' && x !== 'number'));
+    return `<div class="pf-item${d.active === false ? ' off' : ''}" data-id="${esc(d.id)}">
+      <div class="pf-row">
+        <input data-k="name" value="${esc(d.name)}" aria-label="${esc(t('pf_name'))}">
+        <select data-k="type" aria-label="${esc(t('pf_type'))}" ${typeLocked ? 'disabled' : ''}>${types.map(x => `<option value="${x}" ${x === d.type ? 'selected' : ''}>${esc(t('ft_' + x))}</option>`).join('')}</select>
+        <select data-k="scope" aria-label="${esc(t('pf_scope'))}">${['visit', 'athlete'].map(x => `<option value="${x}" ${x === d.scope ? 'selected' : ''}>${esc(t('scope_' + x))}</option>`).join('')}</select>
+        <label class="inline-check"><input type="checkbox" data-k="active" ${d.active !== false ? 'checked' : ''}> ${esc(t('pf_active'))}</label>
+        <label class="inline-check" title="${esc(t('pf_sensitive_help'))}"><input type="checkbox" data-k="sensitive" ${d.sensitive ? 'checked' : ''}> ${esc(t('pf_sensitive'))}</label>
+        <span class="actions"><button type="button" class="ghost mini" data-act="up" aria-label="${esc(t('move_up'))}" ${i ? '' : 'disabled'}>↑</button><button type="button" class="ghost mini" data-act="down" aria-label="${esc(t('move_down'))}" ${i < D.length - 1 ? '' : 'disabled'}>↓</button><button type="button" class="ghost mini danger" data-act="del">${esc(t('delete'))}</button></span>
+      </div>
+      <p class="note">${esc(t('pf_meta', { id: d.id, n }))}${d.active === false ? ' ' + esc(t('pf_inactive_note')) : ''}${dis ? ' ' + esc(t('pf_disagree', { n: dis })) : ''}</p>
+      ${d.type === 'select' ? `<div class="pf-options">${d.options.map(o => `<span class="pf-opt"><input data-opt="${esc(o.id)}" value="${esc(o.label)}" aria-label="${esc(t('pf_option'))}"${o.id === PREFER_NOT ? ` title="${esc(t('pf_prefer_not_help'))}"` : ''}><button type="button" class="ghost mini" data-delopt="${esc(o.id)}" aria-label="${esc(t('delete'))} ${esc(o.label)}">✕</button></span>`).join('')}
+        <span class="pf-opt"><input data-newopt placeholder="${esc(t('pf_new_option'))}"><button type="button" class="ghost mini" data-act="addopt">${esc(t('pf_add_option'))}</button></span></div>` : ''}
+    </div>`;
+  }).join('') : `<p class="note">${esc(t('pf_none'))}</p>`;
+}
+function fieldsChanged(msg) { refreshDerived(); persist(); renderFieldsCard(); renderFieldInputs(); renderTemplateCfg(); renderExportCols(); renderRecords(); renderFilters(); renderChart(); if (msg) $('pf-status').textContent = msg; }
+/** Change a field's type between text and list without losing values. */
+function changeType(d, type) {
+  if (type === d.type) return;
+  for (const r of state.records) {
+    const v = r.fields?.[d.id]; if (v == null || v === '') continue;
+    if (d.type === 'select' && type === 'text') r.fields[d.id] = labelOf(d, v);
+    else if (d.type === 'text' && type === 'select') r.fields[d.id] = ensureOption(d, v).id;
+  }
+  d.type = type; if (type === 'select') d.options ??= [];
+}
+$('pf-presets').addEventListener('click', e => {
+  const b = e.target.closest('[data-preset]'); if (!b) return;
+  const d = addPreset(defs(), b.dataset.preset, t);
+  fieldsChanged(t('pf_preset_added', { f: d.name }));
+});
+$('pf-new').addEventListener('submit', e => {
+  e.preventDefault();
+  const F = e.target.elements, name = F.name.value.trim(); if (!name) return;
+  if (defs().some(d => d.name.trim().toLowerCase() === name.toLowerCase())) { $('pf-status').textContent = t('pf_exists'); return; }
+  const d = makeField(defs(), { name, type: F.type.value, scope: F.scope.value, sensitive: false });
+  F.name.value = '';
+  fieldsChanged(t('pf_added', { f: d.name }));
+});
+$('pf-list').addEventListener('change', e => {
+  const item = e.target.closest('.pf-item'); if (!item) return;
+  const d = defs().find(x => x.id === item.dataset.id); if (!d) return;
+  const k = e.target.dataset.k;
+  if (k === 'name' && e.target.value.trim()) d.name = e.target.value.trim();
+  else if (k === 'type') changeType(d, e.target.value);
+  else if (k === 'scope') d.scope = e.target.value;
+  else if (k === 'active') d.active = e.target.checked;
+  else if (k === 'sensitive') d.sensitive = e.target.checked;
+  else if (e.target.dataset.opt) { const o = d.options.find(x => x.id === e.target.dataset.opt); if (o && e.target.value.trim()) o.label = e.target.value.trim(); }
+  else return;
+  fieldsChanged(k === 'active' ? t(d.active ? 'pf_reactivated' : 'pf_deactivated', { f: d.name }) : '');
+});
+$('pf-list').addEventListener('click', e => {
+  const item = e.target.closest('.pf-item'); if (!item) return;
+  const d = defs().find(x => x.id === item.dataset.id); if (!d) return;
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.act === 'up' || b.dataset.act === 'down') { moveField(defs(), d.id, b.dataset.act === 'up' ? -1 : 1); fieldsChanged(); return; }
+  if (b.dataset.act === 'addopt') {
+    const inp = item.querySelector('[data-newopt]'), v = inp.value.trim(); if (!v) return;
+    ensureOption(d, v); fieldsChanged(); return;
+  }
+  if (b.dataset.delopt) {
+    const id = b.dataset.delopt, n = state.records.filter(r => r.fields?.[d.id] === id).length;
+    if (n && !confirm(t('pf_confirm_delopt', { o: labelOf(d, id), n }))) return;
+    d.options = d.options.filter(o => o.id !== id);
+    for (const r of state.records) if (r.fields?.[d.id] === id) delete r.fields[d.id];
+    fieldsChanged(); return;
+  }
+  if (b.dataset.act === 'del') {
+    const n = usage(d.id);
+    if (!confirm(t('pf_confirm_delete', { f: d.name, n }))) return;
+    state.settings.fieldDefs = defs().filter(x => x.id !== d.id);
+    for (const r of state.records) if (r.fields) delete r.fields[d.id];
+    if (state.settings.filters?.f) delete state.settings.filters.f[d.id];
+    if (state.settings.groupBy === d.id) state.settings.groupBy = 'group';
+    fieldsChanged(t('pf_deleted', { f: d.name }));
+  }
+});
+
+// ---------------------------------------------------------------- master template (configurable per project)
+const tplCfg = () => (state.settings.templateCfg ??= defaultTemplateCfg(defs()));
+const colLabel = (k, T = t) => k.startsWith('f:') ? (defs().find(d => d.id === k.slice(2))?.name ?? k) : T(k);
+function renderTemplateCfg() {
+  const cfg = tplCfg(), avail = optionalColumns(defs());
+  const chosen = cfg.optional.filter(k => avail.includes(k)), rest = avail.filter(k => !chosen.includes(k));
+  const unit = k => MEASURES.find(m => m.key === k)?.unit;
+  $('tpl-cols').innerHTML = `<p class="note"><strong>${esc(t('tpl_required'))}</strong> ${REQUIRED.map(k => `${esc(t(k))}${unit(k) ? ` (${unit(k)})` : ''}`).join(' · ')}</p>
+    <ol class="tpl-list">${chosen.map((k, i) => `<li data-k="${esc(k)}"><label class="inline-check"><input type="checkbox" checked> ${esc(colLabel(k))}</label>
+      <span class="actions"><button type="button" class="ghost mini" data-mv="-1" ${i ? '' : 'disabled'} aria-label="${esc(t('move_up'))}">↑</button><button type="button" class="ghost mini" data-mv="1" ${i < chosen.length - 1 ? '' : 'disabled'} aria-label="${esc(t('move_down'))}">↓</button></span></li>`).join('')}
+    ${rest.map(k => `<li data-k="${esc(k)}" class="off"><label class="inline-check"><input type="checkbox"> ${esc(colLabel(k))}</label></li>`).join('')}</ol>`;
+}
+$('tpl-cols').addEventListener('change', e => {
+  const li = e.target.closest('li[data-k]'); if (!li) return;
+  const cfg = tplCfg(), k = li.dataset.k;
+  cfg.optional = e.target.checked ? [...cfg.optional.filter(x => x !== k), k] : cfg.optional.filter(x => x !== k);
+  persist(); renderTemplateCfg();
+});
+$('tpl-cols').addEventListener('click', e => {
+  const b = e.target.closest('[data-mv]'), li = e.target.closest('li[data-k]'); if (!b || !li) return;
+  const cfg = tplCfg(), avail = optionalColumns(defs()), list = cfg.optional.filter(k => avail.includes(k));
+  const i = list.indexOf(li.dataset.k), j = i + +b.dataset.mv; if (i < 0 || j < 0 || j >= list.length) return;
+  [list[i], list[j]] = [list[j], list[i]]; cfg.optional = list; persist(); renderTemplateCfg();
+});
+$('btn-master-template').addEventListener('click', async () => {
+  const T = tx();
+  const bytes = await writeXlsx(buildMasterTemplate(tplCfg(), defs(), T));
+  download(`plantilla_maestra_${stamp()}.xlsx`, bytes, XLSX_TYPE);
+});
+
+// ---------------------------------------------------------------- exported data columns (individual data)
+/** Columns of individual-data exports. Birth date and sensitive fields (e.g. ethnicity) are off by default. */
+function exportColDefaults() {
+  return { birth_date: false, age: true, age_source: true, ...Object.fromEntries(defs().map(d => ['f:' + d.id, !d.sensitive])) };
+}
+const exportCols = () => ({ ...exportColDefaults(), ...(state.settings.exportCols ?? {}) });
+function renderExportCols() {
+  const C = exportCols();
+  const keys = ['age', 'age_source', 'birth_date', ...sortedDefs(defs()).map(d => 'f:' + d.id)];
+  $('export-cols').innerHTML = keys.map(k => `<label><input type="checkbox" data-xc="${esc(k)}" ${C[k] ? 'checked' : ''}> ${esc(k === 'age' ? t('age_col') : k === 'age_source' ? t('age_source_col') : colLabel(k))}${k === 'birth_date' || defs().find(d => 'f:' + d.id === k)?.sensitive ? ` <span class="note">(${esc(t('xc_sensitive'))})</span>` : ''}</label>`).join('')
+    + `<label><input type="checkbox" id="xc-zip" ${state.settings.exportIndividual ? 'checked' : ''}> ${esc(t('xc_zip'))}</label>`;
+}
+$('export-cols').addEventListener('change', e => {
+  if (e.target.id === 'xc-zip') state.settings.exportIndividual = e.target.checked;
+  else if (e.target.dataset.xc) state.settings.exportCols = { ...exportCols(), [e.target.dataset.xc]: e.target.checked };
+  persist();
 });
 
 // ---------------------------------------------------------------- import / export
@@ -241,17 +468,47 @@ $('file-csv').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return;
   e.target.value = '';
   try {
-    const res = await readInput(f.name, new Uint8Array(await f.arrayBuffer()), state.records, { format: $('import-format').value });
-    state.pendingImport = { name: f.name, ...res };
+    const res = await readInput(f.name, new Uint8Array(await f.arrayBuffer()), state.records, { format: $('import-format').value, fieldDefs: defs() });
+    state.pendingImport = { name: f.name, ...res, ...newImportState() };
     if (res.kind === 'somatotype') {
       const split = res.sources.find(x => x.key === 'sport_part2') && res.entries.filter(e => String(e.sport ?? '').includes('_')).length > res.entries.length / 2;
       const best = split ? { key: 'sport_part1' } : res.sources.find(x => x.key === 'sport' && x.distinct > 1) ?? res.sources.find(x => x.distinct > 1) ?? { key: 'file' };
       state.pendingImport.opts = { group: best.key, position: split ? 'sport_part2' : 'none', normalize: true, idMode: state.settings.somaIdMode ?? 'name', components: state.settings.somaComp ?? 'recompute', fileLabel: f.name.replace(/\.[^.]+$/, '') };
       await convertPending();
-    }
+    } else revalidate();
   } catch (err) { state.pendingImport = { name: f.name, error: String(err.message ?? err), results: [] }; }
   renderImportPreview();
 });
+/** Per-import working state: field definitions are edited on a copy until the import is confirmed. */
+const newImportState = () => ({ defs: structuredClone(defs()), mapping: {}, valueMap: {}, decisions: {}, dupPolicy: 'flag' });
+/** Re-validate a template import with the current column assignment and option decisions. */
+function revalidate() {
+  const P = state.pendingImport; if (!P || P.kind !== 'template' || !P.table) return;
+  const H0 = mapHeader(P.table[0] ?? [], { fieldDefs: P.defs, mapping: P.mapping });
+  const table = P.table.map((row, ri) => ri === 0 ? row : (row ?? []).map((v, ci) => {
+    const k = H0.keys[ci]; if (!k?.startsWith('f:') || v == null) return v;
+    const vm = P.valueMap[k.slice(2)], key = String(v).trim();
+    return vm && key in vm ? vm[key] : v;
+  }));
+  const r = validateTable(table, state.records, { fieldDefs: P.defs, mapping: P.mapping });
+  P.header = r.header; P.results = r.results;
+  afterValidation(P);
+}
+/** Shared by template and SOMATOTYPE imports: derived ages, unknown options, athlete-level conflicts. */
+function afterValidation(P) {
+  for (const x of P.results) if (x.ok) {
+    const rec = x.record; rec.fields ??= {};
+    if (!rec.birth_date && rec.extra?.birth_date) rec.birth_date = rec.extra.birth_date;
+    if (rec.age_reported == null && Number.isFinite(rec.extra?.age)) rec.age_reported = rec.extra.age;
+    enrich(rec, P.defs);
+  }
+  P.unknown = {};
+  for (const x of P.results) for (const w of x.warnings) if (w.code === 'field_unknown_option') {
+    const id = w.field.slice(2); (P.unknown[id] ??= new Map()).set(w.value, (P.unknown[id].get(w.value) ?? 0) + 1);
+  }
+  P.conflicts = athleteConflicts(P.results.filter(x => x.ok).map(x => x.record), state.records, P.defs);
+  for (const c of P.conflicts) { const k = `${c.athlete_id}|${c.key}`; if (!(k in P.decisions)) P.decisions[k] = c.existing != null ? 'keep' : ''; }
+}
 
 /** (Re)convert SOMATOTYPE entries with the options chosen in the preview. */
 async function convertPending() {
@@ -259,6 +516,7 @@ async function convertPending() {
   if (!state.settings.salt) { state.settings.salt = [...crypto.getRandomValues(new Uint8Array(16))].map(b => b.toString(16).padStart(2, '0')).join(''); persist(); }
   const c = await convertSomaEntries(P.entries, { ...P.opts, salt: state.settings.salt }, state.records);
   P.results = c.results; P.agreement = c.agreement; P.merges = c.merges;
+  afterValidation(P);
 }
 function somaOptionsHTML(P) {
   const L = state.settings.lang, o = P.opts, srcs = [...P.sources.map(x => [x.key, `${t('src_' + x.key)} · ${t('distinct_values', { n: x.distinct })}`]), ['file', `${t('src_file')} (${o.fileLabel})`]];
@@ -282,59 +540,145 @@ function somaOptionsHTML(P) {
 function problemTable(results, T, lang) {
   const msg = p => p.level === 'error' ? T('err_' + p.code) : p.level === 'warning' ? T('warn_' + p.code) : T(p.code);
   const head = [T('col_row'), T('athlete_id'), T('col_level'), T('col_field'), T('col_problem'), T('col_value'), T('col_detail')];
-  const body = problemRows(results).map(p => [p.row, p.athlete_id, T('level_' + p.level), T(p.field), msg(p),
+  const fieldName = k => k.startsWith('f:') ? ((state.pendingImport?.defs ?? defs()).find(d => d.id === k.slice(2))?.name ?? k) : T(k);
+  const body = problemRows(results).map(p => [p.row, p.athlete_id, T('level_' + p.level), fieldName(p.field), msg(p),
     p.ref_row ? `${T('row')} ${p.ref_row}` : typeof p.value === 'number' ? fmtNum(p.value, lang, 2) : p.value,
     p.level === 'review' ? [T(p.where), p.group ? `${T('group')}: ${p.group}` : ''].filter(Boolean).join(' · ') : p.code]);
   return [head, ...body];
 }
 
+/** Column assignment of a template import (source header → key, project field or new field). */
+function mappingHTML(P) {
+  const head = P.table?.[0] ?? []; if (!head.length) return '';
+  const sample = ci => { for (const row of P.table.slice(1)) { const v = row?.[ci]; if (v != null && String(v).trim() !== '') return String(v); } return ''; };
+  const opts = [['', t('map_ignore')], ...TARGET_KEYS.map(k => [k, t(k)]), ...sortedDefs(P.defs).map(d => ['f:' + d.id, `${t('map_field')}: ${d.name}${d.active === false ? ` (${t('pf_inactive_s')})` : ''}`]),
+    ['new:select', t('map_new_select')], ['new:text', t('map_new_text')], ['new:number', t('map_new_number')]];
+  return `<details class="map-box" ${P.header?.missing.length || P.header?.unknown.length ? 'open' : ''}><summary>${esc(t('map_title'))}</summary><p class="note">${esc(t('map_help'))}</p>
+    <div class="table-wrap" style="max-height:260px"><table><thead><tr><th>${esc(t('map_col'))}</th><th>${esc(t('map_example'))}</th><th>${esc(t('map_target'))}</th></tr></thead><tbody>
+    ${head.map((h, ci) => { const cur = P.header?.keys[ci] ?? ''; return `<tr><td>${esc(h ?? '')}</td><td>${esc(sample(ci))}</td><td><select data-map="${ci}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td></tr>`; }).join('')}
+    </tbody></table></div></details>`;
+}
+/** Unknown list values found in the file: assign to an option, add as a new option, or leave empty. */
+function unknownHTML(P) {
+  const ids = Object.keys(P.unknown ?? {}); if (!ids.length) return '';
+  return `<div class="card-sunk"><p><strong>${esc(t('uo_title'))}</strong></p><p class="note">${esc(t('uo_help'))}</p>
+    ${ids.map(id => { const d = P.defs.find(x => x.id === id); return [...P.unknown[id]].map(([v, n]) => `<label class="uo"><span>${esc(d?.name ?? id)}: «${esc(v)}» (${n})</span>
+      <select data-uo="${esc(id)}" data-v="${esc(v)}"><option value="">${esc(t('uo_empty'))}</option><option value="__add__">${esc(t('uo_add'))}</option>${(d?.options ?? []).map(o => `<option value="${esc(o.id)}">${esc(t('uo_map', { o: o.label }))}</option>`).join('')}</select></label>`).join(''); }).join('')}</div>`;
+}
+/** Athlete-level conflicts: an explicit decision is required before anything is overwritten. */
+function conflictsHTML(P) {
+  if (!P.conflicts?.length) return '';
+  const L = state.settings.lang, show = (k, v) => v == null ? '—' : k === 'birth_date' ? fmtDate(v, L) : labelOf(P.defs.find(d => d.id === k.slice(2)), v);
+  const name = k => k === 'birth_date' ? t('birth_date') : (P.defs.find(d => d.id === k.slice(2))?.name ?? k);
+  return `<div class="card-sunk"><p><strong>${esc(t('cf_conf_title', { n: P.conflicts.length }))}</strong></p><p class="note">${esc(t('cf_conf_help'))}</p>
+    <div class="table-wrap" style="max-height:240px"><table><thead><tr><th>${esc(t('athlete_id'))}</th><th>${esc(t('col_field'))}</th><th>${esc(t('cf_conf_existing'))}</th><th>${esc(t('cf_conf_incoming'))}</th><th>${esc(t('cf_conf_decision'))}</th></tr></thead><tbody>
+    ${P.conflicts.map(c => { const k = `${c.athlete_id}|${c.key}`, dcur = P.decisions[k] ?? '';
+      const opts = [...(c.existing != null ? [['keep', t('cf_keep', { v: show(c.key, c.existing) })]] : [['', t('cf_choose')]]), ...c.incoming.filter(v => v !== c.existing).map(v => ['v:' + v, t('cf_use', { v: show(c.key, v) })])];
+      return `<tr class="${dcur ? '' : 'warn'}"><td>${esc(c.athlete_id)}</td><td>${esc(name(c.key))}</td><td>${esc(c.existingAll?.map(v => show(c.key, v)).join(' / ') || '—')}</td><td>${esc(c.incoming.map(v => show(c.key, v)).join(' / '))}</td>
+        <td><select data-dec="${esc(k)}">${opts.map(([v, l]) => `<option value="${esc(v)}" ${v === dcur ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></td></tr>`; }).join('')}
+    </tbody></table></div></div>`;
+}
 function renderImportPreview() {
   const P = state.pendingImport, L = state.settings.lang; if (!P) { $('import-preview').innerHTML = ''; return; }
   if (P.error) { $('import-preview').innerHTML = `<p class="field-msg">${esc(t('project_error', { e: P.error }))}</p>`; return; }
   const R = P.results, valid = R.filter(r => r.ok);
   const invalid = R.filter(r => !r.ok), warn = valid.filter(r => r.warnings.length), dups = valid.filter(r => r.dups.length);
+  const known = new Set(state.records.map(r => r.athlete_id));
+  const dupEx = valid.filter(r => r.dups.some(d => d.where === 'dup_existing'));
+  const newAth = new Set(valid.filter(r => !known.has(r.record.athlete_id)).map(r => r.record.athlete_id)).size;
+  const newVisits = valid.filter(r => known.has(r.record.athlete_id) && !r.dups.some(d => d.where === 'dup_existing')).length;
   const H = P.header;
   const notes = [P.sheet && P.kind !== 'somatotype' ? t('header_sheet', { s: P.sheet }) : '', H?.missing.length ? t('header_missing', { c: H.missing.join(', ') }) : '', H?.unknown.length ? t('header_unknown', { c: H.unknown.join(', ') }) : ''].filter(Boolean);
   const table = problemTable(R, t, L);
+  const pending = (P.conflicts ?? []).filter(c => !P.decisions[`${c.athlete_id}|${c.key}`]).length;
   $('import-preview').innerHTML = `<p><strong>${esc(P.name)}</strong> — ${esc(t('import_summary', { read: R.length, valid: valid.length, invalid: invalid.length, warn: warn.length, dups: dups.length }))}</p>
-    ${P.kind === 'somatotype' ? somaOptionsHTML(P) : ''}
+    <p class="note">${esc(t('import_breakdown', { a: newAth, v: newVisits, d: dupEx.length, c: (P.conflicts ?? []).length }))}</p>
+    ${P.kind === 'somatotype' ? somaOptionsHTML(P) : mappingHTML(P)}
     ${notes.map(n => `<p class="note">${esc(n)}</p>`).join('')}
     ${P.unknown?.length ? `<p class="note">${esc(t('header_unknown', { c: P.unknown.join(', ') }))}</p>` : ''}
+    ${P.kind === 'template' ? unknownHTML(P) : ''}
+    ${conflictsHTML(P)}
+    ${dupEx.length ? `<label class="dup-policy"><span>${esc(t('dp_label', { n: dupEx.length }))}</span><select id="dup-policy">${['flag', 'skip', 'update'].map(v => `<option value="${v}" ${P.dupPolicy === v ? 'selected' : ''}>${esc(t('dp_' + v))}</option>`).join('')}</select></label>` : ''}
     ${table.length > 1 ? `<div class="table-wrap" style="max-height:260px"><table><thead><tr>${table[0].map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${table.slice(1).map(r => `<tr class="${r[2] === t('level_error') ? 'err' : 'warn'}">${r.map((c, i) => `<td${i === 0 ? ' class="num"' : ''}>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : `<p class="note">${esc(t('no_errors'))}</p>`}
-    <div class="actions"><button class="primary" id="btn-import" ${valid.length ? '' : 'disabled'}>${esc(t('import_valid'))} (${valid.length})</button>
+    ${pending ? `<p class="field-msg">${esc(t('cf_pending', { n: pending }))}</p>` : ''}
+    <div class="actions"><button class="primary" id="btn-import" ${valid.length && !pending ? '' : 'disabled'}>${esc(t('import_valid'))} (${valid.length})</button>
     ${table.length > 1 ? `<button class="ghost" id="btn-err-csv">${esc(t('export_errors_csv'))}</button><button class="ghost" id="btn-err-xlsx">${esc(t('export_errors_xlsx'))}</button>` : ''}
     <button class="ghost" id="btn-import-cancel">${esc(t('clear'))}</button></div>`;
-  $('btn-import').onclick = () => {
-    for (const r of valid) state.records.push({ ...r.record, uid: newUid(), source: P.name, review: r.dups.map(d => d.code), reviewed: false });
-    const n = valid.length; state.pendingImport = null; persist();
-    $('import-preview').innerHTML = `<p class="status">${esc(t('imported_ok', { n }))}</p>`;
-    renderRecords(); renderFilters(); renderChart();
-  };
+  $('btn-import').onclick = () => commitImport(P, valid);
   const base = P.name.replace(/\.[^.]+$/, '');
   if ($('btn-err-csv')) $('btn-err-csv').onclick = () => download(`${base}_problemas.csv`, toCSV(problemTable(R, tx(), state.settings.exportLang)));
   if ($('btn-err-xlsx')) $('btn-err-xlsx').onclick = async () => download(`${base}_problemas.xlsx`, await writeXlsx([{ name: 'problemas', rows: problemTable(R, tx(), state.settings.exportLang), widths: [8, 14, 12, 26, 40, 12, 30] }]), XLSX_TYPE);
   $('btn-import-cancel').onclick = () => { state.pendingImport = null; renderImportPreview(); };
-  $('import-preview').querySelectorAll('[data-o]').forEach(el => el.addEventListener('change', async () => {
+  if ($('dup-policy')) $('dup-policy').onchange = e => { P.dupPolicy = e.target.value; };
+  const box = $('import-preview');
+  box.querySelectorAll('[data-map]').forEach(el => el.addEventListener('change', () => {
+    let v = el.value;
+    if (v.startsWith('new:')) { const d = makeField(P.defs, { name: String(P.table[0][+el.dataset.map] ?? '').replace(/\s*\[[^\]]*\]\s*$/, '').trim() || t('pf_new_default'), type: v.slice(4), scope: 'visit' }); v = 'f:' + d.id; }
+    P.mapping[+el.dataset.map] = v || null; revalidate(); renderImportPreview();
+  }));
+  box.querySelectorAll('[data-uo]').forEach(el => el.addEventListener('change', () => {
+    const d = P.defs.find(x => x.id === el.dataset.uo); if (!d) return;
+    const raw = el.dataset.v; (P.valueMap[d.id] ??= {});
+    if (el.value === '__add__') { ensureOption(d, raw); delete P.valueMap[d.id][raw]; }
+    else if (el.value) P.valueMap[d.id][raw] = d.options.find(o => o.id === el.value)?.label ?? '';
+    else P.valueMap[d.id][raw] = '';
+    revalidate(); renderImportPreview();
+  }));
+  box.querySelectorAll('[data-dec]').forEach(el => el.addEventListener('change', () => { P.decisions[el.dataset.dec] = el.value; renderImportPreview(); }));
+  box.querySelectorAll('[data-o]').forEach(el => el.addEventListener('change', async () => {
     P.opts[el.dataset.o] = el.type === 'checkbox' ? el.checked : el.value;
     if (el.dataset.o === 'idMode') state.settings.somaIdMode = el.value;
     if (el.dataset.o === 'components') state.settings.somaComp = el.value;
     await convertPending(); renderImportPreview();
   }));
 }
+/** Confirm an import: field definitions, new records, duplicate policy and athlete-level decisions. */
+function commitImport(P, valid) {
+  state.settings.fieldDefs = P.defs;
+  let added = 0, skipped = 0, updated = 0;
+  for (const r of valid) {
+    const ex = r.dups.find(d => d.where === 'dup_existing');
+    if (ex && P.dupPolicy === 'skip') { skipped++; continue; }
+    if (ex && P.dupPolicy === 'update') {
+      const tgt = state.records.find(x => x.uid === ex.ref);
+      if (tgt) { if (r.record.birth_date) tgt.birth_date = r.record.birth_date; if (r.record.age_reported != null) tgt.age_reported = r.record.age_reported; tgt.fields = { ...(tgt.fields ?? {}), ...r.record.fields }; updated++; continue; }
+    }
+    state.records.push({ ...r.record, uid: newUid(), source: P.name, review: r.dups.map(d => d.code), reviewed: false });
+    added++;
+  }
+  const typed = (key, v) => { const d = key.startsWith('f:') ? defs().find(x => x.id === key.slice(2)) : null; return d?.type === 'number' ? Number(v) : v; };
+  for (const c of P.conflicts ?? []) {
+    const dec = P.decisions[`${c.athlete_id}|${c.key}`];
+    const val = dec === 'keep' ? c.existing : dec?.startsWith('v:') ? dec.slice(2) : null;
+    if (val != null) setAthleteValue(state.records, c.athlete_id, c.key, typed(c.key, val));
+  }
+  for (const id of new Set(valid.map(r => r.record.athlete_id))) for (const [k, v] of Object.entries(athleteProfile(state.records, id, defs()))) setAthleteValue(state.records, id, k, v);
+  migrateProject(state.records, state.settings, { positionName: t('position_field') });
+  state.pendingImport = null; refreshDerived(); persist();
+  $('import-preview').innerHTML = `<p class="status">${esc(t('imported_ok', { n: added }))}${skipped ? ' ' + esc(t('import_skipped', { n: skipped })) : ''}${updated ? ' ' + esc(t('import_updated', { n: updated })) : ''}</p>`;
+  renderFieldsCard(); renderFieldInputs(); renderTemplateCfg(); renderExportCols(); renderRecords(); renderFilters(); renderChart();
+}
 $('btn-demo').addEventListener('click', async () => {
   const raws = syntheticSample({ n: 40, groups: ['Equipo A', 'Equipo B'], visits: 1 })
     .concat(syntheticSample({ n: 1, groups: ['Equipo A'], visits: 3, seed: 7 }).map(r => ({ ...r, athlete_id: 'T0001' })));
   const bytes = new TextEncoder().encode(toCSV([COLUMNS, ...raws.map(r => COLUMNS.map(k => r[k]))]));
-  state.pendingImport = { name: 'ejemplo_sintetico.csv', ...(await readTabular('ejemplo_sintetico.csv', bytes, state.records)) };
-  renderImportPreview();
+  state.pendingImport = { name: 'ejemplo_sintetico.csv', kind: 'template', ...(await readTabular('ejemplo_sintetico.csv', bytes, state.records, { fieldDefs: defs() })), ...newImportState() };
+  revalidate(); renderImportPreview();
 });
 
 // ---------------------------------------------------------------- project and data export
-const DERIVED = ['endo', 'meso', 'ecto', 'hwr', 'X', 'Y', 'category', 'component_source', 'stored_endo', 'stored_meso', 'stored_ecto', 'sex', 'birth_date', 'age', 'flags', 'review', 'reviewed', 'source'];
-function dataTable() {
-  return [[...COLUMNS, ...DERIVED], ...state.records.map(r => [
-    r.athlete_id, r.group, r.date, r.visit, r.position, ...MEASURES.map(m => r.measures?.[m.key] ?? ''),
-    r.endo, r.meso, r.ecto, r.hwr ?? '', r.X, r.Y, r.category, r.componentSource ?? 'computed', r.stored?.endo ?? '', r.stored?.meso ?? '', r.stored?.ecto ?? '', r.extra?.sex ?? '', r.extra?.birth_date ?? '', r.extra?.age ?? '', (r.flags ?? []).join('|'), (r.review ?? []).join('|'), r.reviewed ? 1 : 0, r.source ?? ''])];
+const DERIVED = ['endo', 'meso', 'ecto', 'hwr', 'X', 'Y', 'category', 'component_source', 'stored_endo', 'stored_meso', 'stored_ecto', 'sex', 'flags', 'review', 'reviewed', 'source'];
+/** Individual data with the columns chosen in «Columnas de los datos exportados» (birth date and sensitive fields off by default). */
+function dataTable(records = state.records, T = t) {
+  const C = exportCols(), L = state.settings.lang;
+  const fdefs = sortedDefs(defs()).filter(d => C['f:' + d.id]);
+  const base = COLUMNS.filter(k => k !== 'position');
+  const head = [...base, ...(C.birth_date ? ['birth_date'] : []), ...(C.age ? ['age_decimal'] : []), ...(C.age_source ? ['age_source', 'age_reported'] : []), ...fdefs.map(d => d.name), ...DERIVED];
+  return [head, ...records.map(r => [
+    ...base.map(k => MEASURES.some(m => m.key === k) ? r.measures?.[k] ?? '' : r[k]),
+    ...(C.birth_date ? [r.birth_date ?? ''] : []), ...(C.age ? [Number.isFinite(r.age) ? r.age : ''] : []), ...(C.age_source ? [r.ageSource ?? '', r.age_reported ?? ''] : []),
+    ...fdefs.map(d => labelOf(d, r.fields?.[d.id])),
+    r.endo, r.meso, r.ecto, r.hwr ?? '', r.X, r.Y, r.category, r.componentSource ?? 'computed', r.stored?.endo ?? '', r.stored?.meso ?? '', r.stored?.ecto ?? '', r.extra?.sex ?? '', (r.flags ?? []).join('|'), (r.review ?? []).join('|'), r.reviewed ? 1 : 0, r.source ?? ''])];
 }
 $('btn-export-csv').addEventListener('click', () => download(`somatotipo_datos_${stamp()}.csv`, toCSV(dataTable())));
 $('btn-export-xlsx').addEventListener('click', async () => download(`somatotipo_datos_${stamp()}.xlsx`, await writeXlsx([{ name: 'datos', rows: dataTable() }]), XLSX_TYPE));
@@ -345,25 +689,27 @@ $('file-project').addEventListener('change', async e => {
   const f = e.target.files[0]; if (!f) return; e.target.value = '';
   if (state.records.length && !confirm(t('confirm_replace'))) return;
   try {
-    const p = parseProject(await f.text());
+    const p = parseProject(await f.text(), { positionName: t('position_field') });
     loadProject(p);
     $('project-status').textContent = t('project_loaded', { n: p.records.length }) + (p.problems.length ? ' ' + t('project_problems', { n: p.problems.length }) : '');
   } catch (err) { $('project-status').textContent = t('project_error', { e: err.message }); }
 });
 $('btn-project-new').addEventListener('click', () => {
   if (state.records.length && !confirm(t('confirm_new'))) return;
-  loadProject({ records: [], settings: { styles: {}, groupsOff: [], visit: 'all' } });
+  loadProject({ records: [], settings: { styles: {}, groupsOff: [], visit: 'all', fieldDefs: [], filters: {}, groupBy: 'group', templateCfg: null, exportCols: null, layout: null } });
   $('project-status').textContent = '';
 });
 function loadProject(p) {
   state.records = p.records;
-  Object.assign(state.settings, p.settings);
+  Object.assign(state.settings, { fieldDefs: [], filters: {}, groupBy: 'group', templateCfg: null, exportCols: null }, p.settings);
+  migrateProject(state.records, state.settings, { positionName: t('position_field') });
+  refreshDerived();
   state.pendingImport = null; state.editing = null;
   persist(); applyI18n();
 }
 
 // ---------------------------------------------------------------- chart
-const groupsAll = () => [...new Set(state.records.map(r => r.group))].sort((a, b) => a.localeCompare(b));
+const groupsAll = () => [...new Set(scoped().map(r => r.group))].sort((a, b) => a.localeCompare(b));
 function styleOf(g) {
   const S = state.settings.styles;
   if (!S[g]) S[g] = defaultStyle(groupsAll().indexOf(g) >= 0 ? groupsAll().indexOf(g) : Object.keys(S).length);
@@ -371,7 +717,7 @@ function styleOf(g) {
 }
 function filtered() {
   const off = new Set(state.settings.groupsOff);
-  let R = state.records.filter(r => !off.has(r.group));
+  let R = scoped().filter(r => !off.has(r.group));
   const v = state.settings.visit;
   state.selection = null;
   if (v === 'first' || v === 'last') { state.selection = onePerAthlete(R, v); R = state.selection.rows; }
@@ -389,7 +735,49 @@ function renderFilters() {
   $('opt-axis').value = state.settings.axisMode ?? 'full';
   const fo = figStatsOpt();
   document.querySelectorAll('[data-fs]').forEach(el => { el.checked = !!fo[el.dataset.fs]; });
+  renderCharFilters();
 }
+/** Grouping selector and characteristic filters (age range [min, max), list values, numeric ranges). */
+function renderCharFilters() {
+  const F = state.settings.filters ?? {}, L = state.settings.lang;
+  const gb = catDefs().some(d => d.id === state.settings.groupBy) ? state.settings.groupBy : 'group';
+  $('group-by').innerHTML = [['group', t('group')], ...catDefs().map(d => [d.id, d.name])].map(([v, l]) => `<option value="${esc(v)}" ${v === gb ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  $('group-by-note').textContent = sensitiveGrouping() ? t('gb_sensitive') : gb !== 'group' ? t('gb_note', { f: defs().find(d => d.id === gb)?.name ?? '' }) : '';
+  if (document.activeElement?.id !== 'cf-age-min') $('cf-age-min').value = F.ageMin ?? '';
+  if (document.activeElement?.id !== 'cf-age-max') $('cf-age-max').value = F.ageMax ?? '';
+  const withAge = state.records.filter(r => Number.isFinite(r.age)).length;
+  $('cf-age-min').title = $('cf-age-max').title = t('cf_age_title', { n: withAge, N: state.records.length });
+  $('cf-fields').innerHTML = activeDefs().map(d => {
+    const sel = F.f?.[d.id];
+    if (d.type === 'number') return `<fieldset class="cf-field"><legend>${esc(d.name)}</legend><div class="fields">
+      <label><span>${esc(t('cf_min'))}</span><input type="number" step="any" data-cfn="${esc(d.id)}" data-b="min" value="${sel?.min ?? ''}"></label>
+      <label><span>${esc(t('cf_max'))}</span><input type="number" step="any" data-cfn="${esc(d.id)}" data-b="max" value="${sel?.max ?? ''}"></label></div></fieldset>`;
+    const vals = d.type === 'select' ? d.options.map(o => [o.id, o.label]) : [...new Set(state.records.map(r => r.fields?.[d.id]).filter(v => v != null && v !== ''))].sort().map(v => [String(v), String(v)]);
+    const count = v => state.records.filter(r => (r.fields?.[d.id] == null || r.fields[d.id] === '' ? MISSING : String(r.fields[d.id])) === v).length;
+    const on = new Set(Array.isArray(sel) ? sel : []);
+    return `<details class="cf-field" ${on.size ? 'open' : ''}><summary>${esc(d.name)}${on.size ? ` · ${on.size}` : ''}${d.sensitive ? ` <span class="note">(${esc(t('xc_sensitive'))})</span>` : ''}</summary><div class="checks">
+      ${[...vals, [MISSING, t('missing_value')]].map(([v, l]) => `<label><input type="checkbox" data-cf="${esc(d.id)}" value="${esc(v)}" ${on.has(v) ? 'checked' : ''}> ${esc(l)} <span class="note">(${count(v)})</span></label>`).join('')}
+      </div></details>`;
+  }).join('');
+  const active = (Number.isFinite(F.ageMin) || Number.isFinite(F.ageMax) ? 1 : 0) + Object.values(F.f ?? {}).filter(v => Array.isArray(v) ? v.length : v && (Number.isFinite(v.min) || Number.isFinite(v.max))).length;
+  $('cf-clear').disabled = !active;
+  $('cfilters').querySelector('summary').textContent = t('cf_title') + (active ? ` · ${t('cf_active', { n: active })}` : '');
+}
+const filtersChanged = () => { persist(); renderFilters(); renderChart(); renderGroups(); renderCats(); renderLong(); renderLayout(); };
+$('group-by').addEventListener('change', e => { state.settings.groupBy = e.target.value; state.settings.groupsOff = []; filtersChanged(); });
+for (const id of ['cf-age-min', 'cf-age-max']) $(id).addEventListener('change', e => {
+  const v = e.target.value === '' ? null : parseFloat(String(e.target.value).replace(',', '.'));
+  state.settings.filters = { ...(state.settings.filters ?? {}), [id === 'cf-age-min' ? 'ageMin' : 'ageMax']: Number.isFinite(v) ? v : null };
+  filtersChanged();
+});
+$('cf-fields').addEventListener('change', e => {
+  const F = (state.settings.filters ??= {}); F.f ??= {};
+  if (e.target.dataset.cf) { const id = e.target.dataset.cf, cur = new Set(Array.isArray(F.f[id]) ? F.f[id] : []); e.target.checked ? cur.add(e.target.value) : cur.delete(e.target.value); F.f[id] = [...cur]; }
+  else if (e.target.dataset.cfn) { const id = e.target.dataset.cfn, v = e.target.value === '' ? null : Number(e.target.value); F.f[id] = { ...(Array.isArray(F.f[id]) ? {} : F.f[id] ?? {}), [e.target.dataset.b]: Number.isFinite(v) ? v : null }; }
+  else return;
+  filtersChanged();
+});
+$('cf-clear').addEventListener('click', () => { state.settings.filters = {}; filtersChanged(); });
 const figStatsOpt = () => ({ ...FIG_STATS_DEFAULT, ...(state.settings.figStats ?? {}) });
 document.querySelectorAll('[data-fs]').forEach(el => el.addEventListener('change', e => {
   state.settings.figStats = { ...figStatsOpt(), [e.target.dataset.fs]: e.target.checked }; persist(); renderFilters(); renderChart();
@@ -433,9 +821,12 @@ for (const [id, k] of [['opt-points', 'showPoints'], ['opt-means', 'showMeans'],
 function showSelection(p) {
   const L = state.settings.lang, box = $('selection');
   if (!p) { box.innerHTML = `<p class="note">${esc(t('none_selected'))}</p>`; return; }
+  if (!p.isMean && sensitiveGrouping()) { box.innerHTML = `<p class="note">${esc(t('gb_sensitive_sel', { g: p.group }))}</p>`; return; }
   const rows = p.isMean
     ? [[t('group'), p.group], [t('n'), p.n]]
-    : [[t('athlete_id'), p.athlete_id], [t('group'), p.group], [t('date'), fmtDate(p.date, L)], [t('visit'), p.visit]];
+    : [[t('athlete_id'), p.alias || p.athlete_id], [t('group'), p.team ?? p.group], [t('date'), fmtDate(p.date, L)], [t('visit'), p.visit],
+       ...(Number.isFinite(p.age) ? [[t('age_col'), `${fmtNum(p.age, L, 2)}${p.ageSource === 'reported' ? ` (${t('age_reported_badge')})` : ''}`]] : []),
+       ...activeDefs().filter(d => !d.sensitive && p.fields?.[d.id] != null).map(d => [d.name, labelOf(d, p.fields[d.id])])];
   rows.push([t('endo'), fmtNum(p.endo, L)], [t('meso'), fmtNum(p.meso, L)], [t('ecto'), fmtNum(p.ecto, L)], [t('category'), t('cat_' + classify(p.endo, p.meso, p.ecto))]);
   box.innerHTML = `<strong>${esc(p.isMean ? t('mean_of', { g: p.group }) : t('selected'))}</strong><dl>${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`;
 }
@@ -566,12 +957,14 @@ function renderGroups() {
   $('cmp-rule').value = rule; $('cmp-df').value = state.settings.dfRule ?? 'carter';
   for (const k of ['mean', 'sd', 'stat', 'p']) $(`dec-${k}`).value = D[k];
   const off = new Set(state.settings.groupsOff);
-  const recs = state.records.filter(r => !off.has(r.group));
+  const recs = scoped().filter(r => !off.has(r.group));
   if (!recs.length) { out.innerHTML = `<section class="card"><p class="note">${esc(t('none_yet'))}</p></section>`; return; }
   const c = compareGroups(recs, { rule, df: state.settings.dfRule ?? 'carter' });
   state.lastComparison = c;
-  const MO = masterOpt(); $('mt-by').value = MO.by; $('mt-alpha').value = String(MO.alpha); $('mt-min').value = MO.minN;
-  const MT = masterTable(masterData(recs, rule), { t, lang: L, dec: D, ruleNote: rule === 'all' ? '' : t('note_rule_short', { r: rules.find(r => r[0] === rule)[1] }) });
+  const MO = masterOpt(), byOpts = masterByOptions(t);
+  $('mt-by').innerHTML = byOpts.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('');
+  $('mt-by').value = byOpts.some(o => o[0] === MO.by) ? MO.by : 'group'; $('mt-alpha').value = String(MO.alpha); $('mt-min').value = MO.minN;
+  const MT = masterTable(masterData(recs, rule), { t, lang: L, dec: D, byLabel: masterByLabel(t), ruleNote: rule === 'all' ? '' : t('note_rule_short', { r: rules.find(r => r[0] === rule)[1] }) });
   const m = v => fmtNum(v, L, D.mean), sdv = v => fmtNum(v, L, D.sd), st = v => fmtNum(v, L, D.stat), pv = v => fmtP(v, L, D.p);
   const soma = x => [x.endo, x.meso, x.ecto].map(m).join('–');
   const comp = (g, k) => `${m(g.mean[k])} ± ${sdv(g.sd[k])}`;
@@ -602,13 +995,46 @@ function renderGroups() {
   }
   out.innerHTML = html;
   $('btn-copy-master').addEventListener('click', () => copyTable(MT, $('btn-copy-master')));
+  out.insertAdjacentHTML('beforeend', crossHTML(recs, rule));
 }
 const masterOpt = () => ({ by: 'group', alpha: 0.05, minN: 2, ...(state.settings.master ?? {}) });
+/** Factors of the master table: the current grouping, each categorical field and grouping × field. Legacy 'position' maps to the position field. */
+function masterByOptions(T) {
+  const g = state.settings.groupBy !== 'group' ? defs().find(d => d.id === state.settings.groupBy)?.name ?? T('mt_by_group') : T('mt_by_group');
+  return [['group', g], ...catDefs().filter(d => d.id !== state.settings.groupBy).flatMap(d => [['field:' + d.id, d.name.toLowerCase()], ['group_field:' + d.id, `${g} × ${d.name.toLowerCase()}`]])];
+}
+function masterBy() {
+  const by = masterOpt().by, pos = defs().find(d => d.role === 'position');
+  if (by === 'position' && pos) return 'field:' + pos.id;
+  if (by === 'group_position' && pos) return 'group_field:' + pos.id;
+  return masterByOptions(t).some(o => o[0] === by) ? by : 'group';
+}
+const masterByLabel = T => masterByOptions(T).find(o => o[0] === masterBy())?.[1];
 function masterData(recs, rule) {
   const O = catOpt();
-  return masterComparison(recs, { by: masterOpt().by, rule, df: state.settings.dfRule ?? 'carter', alpha: masterOpt().alpha, minN: masterOpt().minN,
+  return masterComparison(recs, { by: masterBy(), rule, df: state.settings.dfRule ?? 'carter', alpha: masterOpt().alpha, minN: masterOpt().minN, defs: defs(),
     mc: { monteCarlo: O.mc === 'always' ? true : O.mc === 'never' ? false : 'auto', B: O.B, seed: O.seed } });
 }
+/** Cross table of two categorical keys (group or fields) with n, denominators, column % and missing values. */
+function crossHTML(recs, rule) {
+  const keys = [['group', state.settings.groupBy !== 'group' ? (defs().find(d => d.id === state.settings.groupBy)?.name ?? t('group')) : t('group')], ...catDefs().filter(d => d.id !== state.settings.groupBy).map(d => [d.id, d.name])];
+  const a = keys.some(k => k[0] === state.settings.xtA) ? state.settings.xtA : keys[1]?.[0] ?? 'group';
+  const b = keys.some(k => k[0] === state.settings.xtB) ? state.settings.xtB : 'group';
+  $('xt-a').innerHTML = keys.map(([v, l]) => `<option value="${esc(v)}" ${v === a ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  $('xt-b').innerHTML = keys.map(([v, l]) => `<option value="${esc(v)}" ${v === b ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  if (keys.length < 2 || a === b) return `<section class="card"><h3 class="cap">${esc(t('xt_title'))}</h3><p class="note">${esc(t(keys.length < 2 ? 'xt_need' : 'xt_same'))}</p></section>`;
+  const rows = rule === 'all' ? recs : onePerAthlete(recs, rule).rows;
+  const X = crossTab(rows, a, b, defs()), L = state.settings.lang, dp = catOpt().dec;
+  const name = k => keys.find(x => x[0] === k)?.[1] ?? k;
+  const sens = [a, b].some(k => defs().find(d => d.id === k)?.sensitive);
+  const head = [`${name(a)} \\ ${name(b)}`, ...X.cols.map((c, j) => `${c} (n = ${X.colTotals[j]})`), `${t('total')} (n = ${X.N})`];
+  const body = X.rows.map((r, i) => [r, ...X.cols.map((_, j) => `${X.counts[i][j]} (${fmtNum(X.colTotals[j] ? 100 * X.counts[i][j] / X.colTotals[j] : NaN, L, dp)} %)`), `${X.rowTotals[i]} (${fmtNum(X.N ? 100 * X.rowTotals[i] / X.N : NaN, L, dp)} %)`]);
+  const note = [t('xt_note', { a: name(a), b: name(b) }), t('xt_missing', { a: X.missing.a, b: X.missing.b, c: X.missing.both, total: X.total }), rule === 'all' ? '' : t('note_rule_short', { r: rulesLabel(t, rule) }), sens ? t('xt_sensitive') : ''].filter(Boolean).join(' ');
+  state.lastCross = { title: t('xt_title_ab', { a: name(a), b: name(b) }), head, rows: body, note };
+  return table(state.lastCross.title, head, body, note);
+}
+$('xt-a').addEventListener('change', e => { state.settings.xtA = e.target.value; persist(); renderGroups(); });
+$('xt-b').addEventListener('change', e => { state.settings.xtB = e.target.value; persist(); renderGroups(); });
 /** Copy a table model to the clipboard as HTML (pastes as a table in Word) and as tab-separated text. */
 async function copyTable(tb, btn) {
   const html = `<table border="1" style="border-collapse:collapse"><caption>${esc(tb.title)}</caption><thead><tr>${tb.head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${tb.rows.map(r => `<tr>${r.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table><p>${esc(tb.note)}</p>`;
@@ -636,7 +1062,7 @@ const catOpt = () => ({ ...CAT_DEFAULT, ...(state.settings.cat ?? {}) });
 /** Records used for category analyses: group filter + per-athlete rule shared with the Groups tab. */
 function catRecords() {
   const off = new Set(state.settings.groupsOff);
-  const R = state.records.filter(r => !off.has(r.group));
+  const R = scoped().filter(r => !off.has(r.group));
   const rule = state.settings.compareRule ?? 'first';
   if (rule === 'all') return { rows: R, rule, repeated: R.length - new Set(R.map(r => r.athlete_id)).size };
   const S = onePerAthlete(R, rule);
@@ -725,13 +1151,23 @@ function showZone(key) {
 }
 
 // ---------------------------------------------------------------- longitudinal
-const lchart2d = new Chart2D($('l2d'), {}), lchart3d = new Chart3D($('l3d'), {});
+const lchart2d = new Chart2D($('l2d'), { onPick: showVisit }), lchart3d = new Chart3D($('l3d'), {});
+/** Details of a clicked visit in Seguimiento. */
+function showVisit(p) {
+  const box = $('long-sel'), L = state.settings.lang;
+  if (!p?.isVisit) { box.innerHTML = ''; return; }
+  const rows = [[t('athlete_id'), p.athlete_id], [t('visit'), p.visit], [t('date'), fmtDate(p.date, L)], ...(Number.isFinite(p.age) ? [[t('age_col'), fmtNum(p.age, L, 2)]] : []),
+    [t('endo'), fmtNum(p.endo, L)], [t('meso'), fmtNum(p.meso, L)], [t('ecto'), fmtNum(p.ecto, L)], [t('category'), t('cat_' + classify(p.endo, p.meso, p.ecto))]];
+  box.innerHTML = `<strong>${esc(t('lg_visit_sel'))}</strong><dl>${rows.map(([a, b]) => `<dt>${esc(a)}</dt><dd>${esc(b)}</dd>`).join('')}</dl>`;
+}
+/** Legend of the trajectory markers (also used in captions). */
+const trackLegendText = T => T('lg_legend') + (state.settings.longNumbers ? ' ' + T('lg_legend_numbers') : '');
 function renderLong() {
   if ($('panel-long').hidden) return;
   const L = state.settings.lang, D = dec(), f = v => fmtNum(v, L, D.mean), st = v => fmtNum(v, L, D.stat);
   const sgn = v => (v > 0 ? '+' : '') + fmtNum(v, L, D.mean);
   const off = new Set(state.settings.groupsOff);
-  const R = state.records.filter(r => !off.has(r.group));
+  const R = scoped().filter(r => !off.has(r.group));
   const all = allTrajectories(R);
   $('long-ids').innerHTML = all.map(x => `<option value="${esc(x.athlete_id)}">`).join('');
   $('long-count').textContent = t('long_count', { n: all.length });
@@ -745,23 +1181,34 @@ function renderLong() {
   const is3d = state.settings.lview === '3d';
   $('l2d').hidden = is3d; $('l3d').hidden = !is3d; $('lreset-view').hidden = !is3d;
   $('lview-2d').setAttribute('aria-pressed', !is3d); $('lview-3d').setAttribute('aria-pressed', is3d);
-  const tr = id ? trajectory(R, id) : null;
+  const full = id ? trajectory(R, id) : null;
+  const vlist = full?.visits ?? [];
+  const opts = vlist.map(v => `<option value="${v.visit}">${esc(`${t('visit')} ${v.visit} · ${fmtDate(v.date, L)}`)}</option>`).join('');
+  $('long-from').innerHTML = opts; $('long-to').innerHTML = opts;
+  const lf = vlist.some(v => String(v.visit) === String(state.settings.longFrom)) ? state.settings.longFrom : vlist[0]?.visit;
+  const lt = vlist.some(v => String(v.visit) === String(state.settings.longTo)) ? state.settings.longTo : vlist[vlist.length - 1]?.visit;
+  if (vlist.length) { $('long-from').value = String(lf); $('long-to').value = String(lt); }
+  $('long-numbers').checked = !!state.settings.longNumbers; $('long-progression').checked = !!state.settings.longProgression; $('long-age').checked = !!state.settings.longAge;
+  $('long-legend').innerHTML = `<p class="note">${esc(trackLegendText(t))}</p>`;
+  const tr = id ? trajectory(R, id, { from: lf, to: lt }) : null;
   const tracks = tr && tr.n ? [{ athlete_id: id, style: styleOf(tr.visits[0].group), visits: tr.visits.map(v => ({ ...v, ...toXY(v.endo, v.meso, v.ecto) })) }] : [];
   $('lfit').checked = state.settings.lfit !== false; $('lfit-wrap').hidden = is3d;
-  const opt = { fitTracks: state.settings.lfit !== false, showPoints: false, showMeans: false, startLabel: t('start'), endLabel: t('end'), grey: state.settings.grey, t,
+  const opt = { fitTracks: state.settings.lfit !== false, showPoints: false, showMeans: false, grey: state.settings.grey, t, trackNumbers: !!state.settings.longNumbers, trackProgression: !!state.settings.longProgression,
     axisLabels: is3d ? [t('endo'), t('meso'), t('ecto')] : [t('endo').toUpperCase(), t('meso').toUpperCase(), t('ecto').toUpperCase()] };
   (is3d ? lchart3d : lchart2d).set({ points: [], means: [], tracks }, opt);
   let html = '';
   if (!tr || !tr.n) html += `<section class="card"><p class="note">${esc(t('long_none'))}</p></section>`;
   else {
-    html += table(t('t_visits', { id }), [t('visit'), t('date'), t('group'), t('endo_s'), t('meso_s'), t('ecto_s'), t('category')],
-      tr.visits.map(v => [v.visit, fmtDate(v.date, L), v.group, f(v.endo), f(v.meso), f(v.ecto), t('cat_' + v.category)]),
-      tr.ties ? t('long_ties', { n: tr.ties }) : '');
+    const ageOn = !!state.settings.longAge;
+    html += table(t('t_visits', { id }), [t('visit'), t('date'), ...(ageOn ? [t('age_col')] : []), t('group'), t('endo_s'), t('meso_s'), t('ecto_s'), t('category')],
+      tr.visits.map(v => [v.visit, fmtDate(v.date, L), ...(ageOn ? [Number.isFinite(v.age) ? fmtNum(v.age, L, 2) : ''] : []), v.team ?? v.group, f(v.endo), f(v.meso), f(v.ecto), t('cat_' + v.category)]),
+      [tr.ties ? t('long_ties', { n: tr.ties }) : '', tr.n < tr.nAll ? t('lg_interval_note', { a: tr.interval.from, b: tr.interval.to, n: tr.n, N: tr.nAll }) : ''].filter(Boolean).join(' '));
     if (tr.steps.length) {
       html += table(t('t_steps'), [t('col_from_to'), t('col_days'), t('col_d_endo'), t('col_d_meso'), t('col_d_ecto'), t('col_sad')],
         tr.steps.map(s => [`V${s.from} → V${s.to}`, s.days, sgn(s.dEndo), sgn(s.dMeso), sgn(s.dEcto), st(s.sad)]));
       html += table(t('t_long_sum', { id }), [t('col_n_visits'), t('col_first'), t('col_last'), t('col_period_days'), t('col_d_endo'), t('col_d_meso'), t('col_d_ecto'), t('col_md'), t('col_net')],
-        [[tr.n, fmtDate(tr.first, L), fmtDate(tr.last, L), tr.periodDays, sgn(tr.total.dEndo), sgn(tr.total.dMeso), sgn(tr.total.dEcto), st(tr.md), st(tr.net)]], t('note_long'));
+        [[tr.n, fmtDate(tr.first, L), fmtDate(tr.last, L), tr.periodDays, sgn(tr.total.dEndo), sgn(tr.total.dMeso), sgn(tr.total.dEcto), st(tr.md), st(tr.net)]], `${t('lg_md_def')} ${t('lg_net_def', { a: tr.interval.from, b: tr.interval.to })}`);
+      state.lastTrack = { id, from: tr.interval.from, to: tr.interval.to, md: tr.md, net: tr.net };
     }
   }
   if (all.length) html += table(t('t_long_all'), [t('athlete_id'), t('group'), t('col_n_visits'), t('col_first'), t('col_last'), t('col_period_days'), t('col_md'), t('col_net')],
@@ -777,16 +1224,19 @@ function renderLong() {
   }
   $('long-out').innerHTML = html;
 }
-$('long-id').addEventListener('change', e => { state.settings.longId = e.target.value.trim(); persist(); renderLong(); });
+$('long-id').addEventListener('change', e => { state.settings.longId = e.target.value.trim(); state.settings.longFrom = state.settings.longTo = null; persist(); $('long-sel').innerHTML = ''; renderLong(); });
 $('trans-a').addEventListener('change', e => { state.settings.transA = e.target.value; persist(); renderLong(); });
 $('trans-b').addEventListener('change', e => { state.settings.transB = e.target.value; persist(); renderLong(); });
 $('lview-2d').addEventListener('click', () => { state.settings.lview = '2d'; persist(); renderLong(); });
 $('lview-3d').addEventListener('click', () => { state.settings.lview = '3d'; persist(); renderLong(); });
 $('lreset-view').addEventListener('click', () => lchart3d.reset());
 $('lfit').addEventListener('change', e => { state.settings.lfit = e.target.checked; persist(); renderLong(); });
+for (const [id, k] of [['long-numbers', 'longNumbers'], ['long-progression', 'longProgression'], ['long-age', 'longAge']]) $(id).addEventListener('change', e => { state.settings[k] = e.target.checked; persist(); renderLong(); });
+$('long-from').addEventListener('change', e => { state.settings.longFrom = +e.target.value; persist(); renderLong(); });
+$('long-to').addEventListener('change', e => { state.settings.longTo = +e.target.value; persist(); renderLong(); });
 $('long-out').addEventListener('click', e => {
   const tr = e.target.closest('tr'); const cell = tr?.querySelector('td'); if (!cell) return;
-  const id = cell.textContent; if (allTrajectories(state.records).some(x => x.athlete_id === id)) { state.settings.longId = id; persist(); renderLong(); $('long-id').focus(); }
+  const id = cell.textContent; if (allTrajectories(state.records).some(x => x.athlete_id === id)) { state.settings.longId = id; state.settings.longFrom = state.settings.longTo = null; persist(); renderLong(); $('long-id').focus(); }
 });
 
 // ---------------------------------------------------------------- export
@@ -795,7 +1245,7 @@ const rulesLabel = (T, rule) => rule.startsWith('visit:') ? T('rule_visit', { n:
 /** All analyses on the same filtered set used on screen (group filter + per-athlete rule). */
 function collectAnalyses() {
   const off = new Set(state.settings.groupsOff);
-  const R = state.records.filter(r => !off.has(r.group));
+  const R = scoped().filter(r => !off.has(r.group));
   const rule = state.settings.compareRule ?? 'first';
   const compare = compareGroups(R, { rule, df: state.settings.dfRule ?? 'carter' });
   const { rows } = catRecords();
@@ -935,7 +1385,15 @@ document.querySelector('#panel-export .exp-grid').addEventListener('click', asyn
 const LAY_DEFAULT = { cols: 2, cm: 17, font: 8, letters: 'A', axis: 'short', legend: true, meanLabels: true, zones: false, shade: false, empty: false, panels: null };
 const layOpt = () => ({ ...LAY_DEFAULT, ...(state.settings.layout ?? {}) });
 const setLay = patch => { state.settings.layout = { ...layOpt(), ...patch }; persist(); renderLayout(); };
-const LAY_TYPES = ['points', 'means', 'dist', 'shaded'];
+const LAY_TYPES = ['points', 'means', 'dist', 'shaded', 'track'];
+/** Default settings of a trajectory panel: athlete shown in Seguimiento (or the first with ≥ 2 visits), whole period, neutral alias. */
+function trackDefaults(A, i) {
+  const ids = A.longAll.map(x => x.athlete_id);
+  return { athlete: ids.includes(state.settings.longId) ? state.settings.longId : ids[0] ?? '', from: null, to: null, alias: '', numbers: !!state.settings.longNumbers, fit: true, dist: 'panel' };
+}
+/** Trajectory of a panel: the same function and records as Seguimiento, so the distances match. */
+const panelTrajectory = (A, p) => trajectory(A.R, p.athlete, { from: p.from, to: p.to });
+const panelAlias = (p, i, T) => p.alias?.trim() || `${T('lay_alias_default')} ${i + 1}`;
 /** Ready-made layouts; `groups` are the groups currently analysed. */
 function layoutPreset(kind, groups) {
   const g = groups.slice(0, 12), dist = g.map(x => ({ type: 'dist', group: x, span: 1 }));
@@ -963,6 +1421,14 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
       return somatochartSVG({ points: p.type === 'points' ? pts : [], means, circles: [] }, { widthCm: w, t: T, ...axisOpt(T, O.axis), showPoints: p.type === 'points', showMeans: true,
         showZones: O.zones, showLabels: false, meanMode: st.meanMode, grey: st.grey, legend: [], fontPt: O.font, stats });
     }
+    if (p.type === 'track') {
+      const tr = panelTrajectory(A, p), L = lang, dd = dec().stat;
+      const tracks = tr.n ? [{ athlete_id: p.athlete, alias: panelAlias(p, i, T), style: styleOf(tr.visits[0].group), visits: tr.visits.map(v => ({ ...v, ...toXY(v.endo, v.meso, v.ecto) })) }] : [];
+      const note = [panelAlias(p, i, T) + (tr.n ? ` · ${T('lay_track_visits', { a: tr.interval.from, b: tr.interval.to, n: tr.n })}` : ` · ${T('long_none')}`)];
+      if (tr.n > 1 && p.dist === 'panel') note.push(`${T('col_md')}: ${fmtNum(tr.md, L, dd)} · ${T('col_net')}: ${fmtNum(tr.net, L, dd)}`);
+      return somatochartSVG({ points: [], means: [], circles: [], tracks }, { widthCm: w, t: T, ...axisOpt(T, O.axis), showPoints: false, showMeans: false, showZones: O.zones, showLabels: false,
+        grey: st.grey, legend: [], fontPt: O.font, fitTracks: p.fit !== false, trackNumbers: !!p.numbers, trackProgression: !!st.longProgression, trackNote: note });
+    }
     const key = p.group === 'all' ? 'total' : p.group;
     const P = zonePanels(A.cats, key)[0];
     if (p.type === 'shaded') return zoneMapSVG(A.cats, { panel: key, labels: 'pct_n', showEmpty: O.empty, grey: st.grey, t: T, num, pctDec: catOpt().dec, widthCm: w, fontPt: O.font,
@@ -976,8 +1442,17 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
   // caption: one clause per panel, then the selection rules
   const v = st.visit;
   const sel = v === 'first' ? T('cap_sel_first') : v === 'last' ? T('cap_sel_last') : v === 'all' ? T('cap_sel_all') : T('cap_sel_visit', { n: v });
-  const clauses = panels.map((p, i) => T('lay_cap_' + p.type, { l: letterText(i, O.letters === 'none' ? 'A' : O.letters), g: groupName(p.type === 'dist' || p.type === 'shaded' ? (p.group === 'all' ? 'total' : p.group) : p.group) }));
+  const clauses = panels.map((p, i) => {
+    const l = letterText(i, O.letters === 'none' ? 'A' : O.letters);
+    if (p.type === 'track') {
+      const tr = panelTrajectory(A, p);
+      return T('lay_cap_track', { l, a: panelAlias(p, i, T), x: tr.interval.from ?? '–', y: tr.interval.to ?? '–', n: tr.n })
+        + (tr.n > 1 && p.dist === 'caption' ? ` (${T('col_md').toLowerCase()} = ${fmtNum(tr.md, lang, dec().stat)}; ${T('col_net')} = ${fmtNum(tr.net, lang, dec().stat)})` : '');
+    }
+    return T('lay_cap_' + p.type, { l, g: groupName(p.type === 'dist' || p.type === 'shaded' ? (p.group === 'all' ? 'total' : p.group) : p.group) });
+  });
   const notes = [];
+  if (panels.some(p => p.type === 'track')) notes.push(T('lg_legend') + (panels.some(p => p.type === 'track' && p.numbers) ? ' ' + T('lg_legend_numbers') : ''), T('lg_md_def'), T('lay_cap_net'));
   if (withSymbols) notes.push(T('lay_cap_sel_chart', { sel }));
   if (panels.some(p => p.type === 'dist' || p.type === 'shaded')) notes.push(T('lay_cap_sel_cats', { r: rulesLabel(T, A.rule) }), classRuleNote(T));
   fig.caption = `${clauses.join('; ')}. ${notes.join(' ')}`;
@@ -992,7 +1467,23 @@ function renderLayout() {
   const A = collectAnalyses(), panels = layPanels(A);
   const G = [...new Set([...A.cats.groups, ...A.chart.means.map(m => m.group)])].sort((a, b) => a.localeCompare(b));
   const opt = (v, l, cur) => `<option value="${esc(v)}"${v === cur ? ' selected' : ''}>${esc(l)}</option>`;
+  const tids = A.longAll.map(x => x.athlete_id);
   $('lay-panels').innerHTML = panels.map((p, i) => {
+    if (p.type === 'track') {
+      const vis = p.athlete ? trajectory(A.R, p.athlete).visits : [];
+      const vsel = (k, cur) => `<select data-k="${k}" aria-label="${esc(t(k === 'from' ? 'lg_from' : 'lg_to'))}">${opt('', t(k === 'from' ? 'lay_first' : 'lay_last'), cur == null ? '' : String(cur))}${vis.map(v => opt(String(v.visit), `${t('visit')} ${v.visit}`, cur == null ? '' : String(cur))).join('')}</select>`;
+      return `<div class="lay-row" data-i="${i}"><span class="lt">${esc(letterText(i, O.letters === 'none' ? 'A' : O.letters))}</span>
+        <select data-k="type" aria-label="${esc(t('lay_type'))}">${LAY_TYPES.map(k => opt(k, t('lay_t_' + k), p.type)).join('')}</select>
+        <select data-k="athlete" aria-label="${esc(t('athlete_id'))}">${tids.map(id => opt(id, id, p.athlete)).join('')}</select>
+        <label class="inline"><span class="note">${esc(t('lay_span'))}</span><input type="number" data-k="span" min="1" max="4" value="${p.span || 1}"></label>
+        <button type="button" class="ghost mini" data-act="up" aria-label="↑">↑</button><button type="button" class="ghost mini" data-act="down" aria-label="↓">↓</button>
+        <button type="button" class="ghost mini danger" data-act="del" aria-label="${esc(t('lay_del'))}">✕</button>
+        <div class="lay-sub">${vsel('from', p.from)} ${vsel('to', p.to)}
+          <label class="inline"><span class="note">${esc(t('lay_alias'))}</span><input data-k="alias" value="${esc(p.alias ?? '')}" placeholder="${esc(panelAlias({}, i, t))}"></label>
+          <label class="inline-check"><input type="checkbox" data-k="numbers" ${p.numbers ? 'checked' : ''}> ${esc(t('lg_numbers'))}</label>
+          <label class="inline-check"><input type="checkbox" data-k="fit" ${p.fit !== false ? 'checked' : ''}> ${esc(t('fit_track'))}</label>
+          <select data-k="dist" aria-label="${esc(t('lay_dist'))}">${['panel', 'caption', 'none'].map(v => opt(v, t('lay_dist_' + v), p.dist ?? 'panel')).join('')}</select></div></div>`;
+    }
     const gOpts = (p.type === 'dist' || p.type === 'shaded' ? [['total', t('zm_total_lbl')]] : [['all', t('lay_all_groups')]]).concat(G.map(g => [g, g]));
     const cur = (p.type === 'dist' || p.type === 'shaded') && p.group === 'all' ? 'total' : (p.type === 'points' || p.type === 'means') && p.group === 'total' ? 'all' : p.group;
     return `<div class="lay-row" data-i="${i}"><span class="lt">${esc(letterText(i, O.letters === 'none' ? 'A' : O.letters))}</span>
@@ -1012,7 +1503,12 @@ function renderLayout() {
 const layPanelsMut = fn => { const A = collectAnalyses(); const P = layPanels(A).map(p => ({ ...p })); fn(P); setLay({ panels: P }); };
 $('lay-panels').addEventListener('change', e => {
   const row = e.target.closest('.lay-row'), k = e.target.dataset.k; if (!row || !k) return;
-  layPanelsMut(P => { const p = P[+row.dataset.i]; p[k] = k === 'span' ? Math.max(1, Math.min(4, Math.round(+e.target.value || 1))) : e.target.value; });
+  layPanelsMut(P => {
+    const p = P[+row.dataset.i], el = e.target;
+    if (k === 'type' && el.value === 'track' && p.type !== 'track') Object.assign(p, trackDefaults(collectAnalyses(), +row.dataset.i));
+    if (k === 'athlete') { p.from = null; p.to = null; }
+    p[k] = k === 'span' ? Math.max(1, Math.min(4, Math.round(+el.value || 1))) : el.type === 'checkbox' ? el.checked : (k === 'from' || k === 'to') ? (el.value === '' ? null : +el.value) : el.value;
+  });
 });
 $('lay-panels').addEventListener('click', e => {
   const b = e.target.closest('button[data-act]'), row = e.target.closest('.lay-row'); if (!b || !row) return;
@@ -1068,6 +1564,7 @@ async function manuscriptZip() {
     ...figs.map(f => [`figuras/${f.name}`, f.bytes]),
     [T('cap_file'), captionText(A.chart.points, T, state.settings.exportLang) + '\n'],
     [T('lay_cap_file'), (figs.find(f => f.caption)?.caption ?? '') + '\n'],
+    ...(state.settings.exportIndividual ? [[T('xc_file'), toCSV(dataTable(A.R, T), csvDelim())]] : []),
   ];
   return { bytes: await zip(files), manifest, files: files.map(f => f[0]) };
 }
@@ -1096,7 +1593,7 @@ $('cat-precedence').addEventListener('change', e => { state.settings.classPreced
 (async () => {
   const stored = await loadStored();
   if (stored) {
-    try { const p = parseProject(stored); state.records = p.records; Object.assign(state.settings, p.settings); persist(); }
+    try { const p = parseProject(stored, { positionName: t('position_field') }); state.records = p.records; Object.assign(state.settings, p.settings); migrateProject(state.records, state.settings, { positionName: t('position_field') }); refreshDerived(); persist(); }
     catch { /* unreadable storage: start empty */ }
   }
   state.settings.reviewOnly = false;

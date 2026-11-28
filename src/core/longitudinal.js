@@ -8,10 +8,19 @@ const days = (a, b) => Math.round((Date.parse(b + 'T00:00:00Z') - Date.parse(a +
 
 /**
  * Trajectory of one athlete: visits in chronological order (date, then visit number).
- * @returns {{athlete_id, n, first, last, periodDays, visits:object[], steps:object[], md:number, net:number, ties:number}}
+ * Optional interval {from, to}: original visit numbers of the first and last visit to keep (inclusive,
+ * in chronological order). Visit numbers are never renumbered.
+ *   md  = migratory distance: Σ SAD between consecutive visits of the interval (Carter 2002, p. 17);
+ *   net = SAD between the first and the last visit of the interval.
+ * @returns {{athlete_id, n, nAll, first, last, periodDays, visits:object[], steps:object[], md:number, net:number, ties:number}}
  */
-export function trajectory(records, athleteId) {
-  const v = records.filter(r => r.athlete_id === athleteId).slice().sort(chrono);
+export function trajectory(records, athleteId, { from = null, to = null } = {}) {
+  const all = records.filter(r => r.athlete_id === athleteId).slice().sort(chrono);
+  let i0 = 0, i1 = all.length - 1;
+  if (from != null && from !== '') { const k = all.findIndex(r => r.visit === +from); if (k >= 0) i0 = k; }
+  if (to != null && to !== '') { let k = -1; all.forEach((r, j) => { if (r.visit === +to) k = j; }); if (k >= 0) i1 = k; }
+  if (i1 < i0) [i0, i1] = [i1, i0];
+  const v = all.slice(i0, i1 + 1);
   const steps = [];
   for (let i = 1; i < v.length; i++) {
     const a = v[i - 1], b = v[i];
@@ -20,7 +29,7 @@ export function trajectory(records, athleteId) {
   }
   const ties = v.filter((r, i) => i > 0 && chrono(r, v[i - 1]) === 0).length;
   return {
-    athlete_id: athleteId, n: v.length, groups: [...new Set(v.map(r => r.group))],
+    athlete_id: athleteId, n: v.length, nAll: all.length, interval: { from: v[0]?.visit ?? null, to: v[v.length - 1]?.visit ?? null }, groups: [...new Set(v.map(r => r.group))],
     first: v[0]?.date ?? null, last: v[v.length - 1]?.date ?? null,
     periodDays: v.length ? days(v[0].date, v[v.length - 1].date) : 0,
     visits: v.map(r => ({ ...r, category: classify(r.endo, r.meso, r.ecto) })),

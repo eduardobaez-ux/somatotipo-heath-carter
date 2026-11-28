@@ -14,6 +14,7 @@ Aplicación web de código abierto para **calcular, visualizar y comparar el som
 - **Cálculo**
   - Ecuaciones decimales de Carter (2002) en doble precisión, con banderas de revisión.
   - Clasificación en las 13 categorías con reglas documentadas.
+- **Datos del proyecto:** fecha de nacimiento con edad decimal por visita; campos propios del proyecto (lista, texto o número, por atleta o por evaluación) con ejemplos para fútbol y BJJ; filtros combinados, agrupación por campo y tabla cruzada; plantilla maestra de Excel configurable con diccionario y listas desplegables.
 - **Somatocartas**
   - Estadísticos opcionales: somatotipo medio junto a cada media y SAM en la leyenda; SANOVA y χ² en un texto de leyenda aparte, listo para copiar.
   - 2D (triángulo de Reuleaux, plano métrico, límites exactos de las 13 zonas) y 3D (igual escala, rotación, ampliación y selección).
@@ -64,7 +65,7 @@ Detalle completo en [docs/diccionario_datos.md](docs/diccionario_datos.md).
 ```bash
 npm test
 ```
-Ejecuta 79 pruebas con `node:test` (Node ≥ 20), sin instalar nada.
+Ejecuta 94 pruebas con `node:test` (Node ≥ 20), sin instalar nada.
 
 ```bash
 npm run audit -- "<carpeta o archivo .soma/.txt>"

@@ -4,16 +4,18 @@ import { MEASURES } from '../core/somatotype.js';
 import { validateRecord, validateStored } from '../core/model.js';
 import { tableToRaw } from '../core/headers.js';
 import { screenBatch } from '../core/duplicates.js';
+import { migrateProject } from '../core/fields.js';
 import { parseCSV } from './csv.js';
 import { readXlsx } from './xlsx.js';
 import { parseSoma, parseSomaExportText } from './soma.js';
 import { isSomaHeader, tableToSomaEntries, somaRowsToEntries, groupSourceSummary } from './somaformat.js';
 
 export const PROJECT_FORMAT = 'somatotipo-project';
-export const PROJECT_VERSION = 1;
+export const PROJECT_VERSION = 2; // 2: birth date, reported age and project fields (version 1 files still open)
 
 /** Fields persisted per record: identification + original measurements + review flags. Derived values are recomputed on load. */
-const KEEP = ['uid', 'athlete_id', 'group', 'date', 'visit', 'position', 'source', 'review', 'reviewed', 'componentSource', 'stored', 'extra'];
+const KEEP = ['uid', 'athlete_id', 'group', 'date', 'visit', 'birth_date', 'age_reported', 'fields', 'source', 'review', 'reviewed', 'componentSource', 'stored', 'extra'];
+// `position` is no longer stored: it lives in the project field with role 'position' (migrated on load).
 
 export function serializeProject({ records, settings, appVersion }) {
   return JSON.stringify({
@@ -30,13 +32,17 @@ export function parseProject(text, opt = {}) {
   if (o?.format !== PROJECT_FORMAT) throw new Error('project_wrong_format');
   if (!(o.version <= PROJECT_VERSION)) throw new Error('project_newer_version');
   const problems = [], records = [];
+  const settings = o.settings ?? {};
+  const fieldDefs = settings.fieldDefs ?? [];
   for (const r of o.records ?? []) {
-    const raw = { athlete_id: r.athlete_id, group: r.group, date: r.date, visit: r.visit, position: r.position, extra: r.extra, ...(r.measures ?? {}) };
-    const v = r.componentSource === 'stored' ? validateStored(raw, r.stored ?? {}) : validateRecord(raw, opt);
+    const raw = { athlete_id: r.athlete_id, group: r.group, date: r.date, visit: r.visit, position: r.position, extra: r.extra,
+      birth_date: r.birth_date, age_reported: r.age_reported, fields: r.fields, ...(r.measures ?? {}) };
+    const v = r.componentSource === 'stored' ? validateStored(raw, r.stored ?? {}, { fieldDefs }) : validateRecord(raw, { ...opt, fieldDefs });
     if (!v.ok) { problems.push(r.uid ?? r.athlete_id); continue; }
     records.push({ ...v.record, uid: r.uid, source: r.source, review: r.review ?? [], reviewed: !!r.reviewed, ...(r.stored ? { stored: r.stored } : {}) });
   }
-  return { records, settings: o.settings ?? {}, problems };
+  migrateProject(records, settings, { positionName: opt.positionName });
+  return { records, settings, problems, version: o.version };
 }
 
 /** Decode text from bytes: UTF-8, falling back to Windows-1252 when invalid. */
@@ -55,17 +61,26 @@ export async function readTabular(name, bytes, existing = [], opt = {}) {
   let table, format, sheet;
   if (isXlsx(name, bytes)) {
     const { sheets } = await readXlsx(bytes);
-    const pick = sheets.find(s => s.rows.length && tableToRaw(s.rows).header.missing.length === 0) ?? sheets[0];
+    const pick = sheets.find(s => s.rows.length && tableToRaw(s.rows, opt).header.missing.length === 0) ?? sheets[0];
     if (!pick) throw new Error('xlsx_no_sheets');
     table = pick.rows; format = 'xlsx'; sheet = pick.name;
   } else { table = parseCSV(decodeText(bytes)); format = 'csv'; }
-  const { raw, header } = tableToRaw(table);
+  return { format, sheet, table, ...validateTable(table, existing, opt) };
+}
+
+/**
+ * Validate an already-read table (first row = header) with an optional manual column mapping.
+ * Used again when the user reassigns columns in the preview.
+ * @param {{fieldDefs?:object[], mapping?:object, heightCorrected?:boolean}} opt
+ */
+export function validateTable(table, existing = [], opt = {}) {
+  const { raw, header } = tableToRaw(table, opt);
   const results = raw.map(r => ({ raw: r, row: r._row, ...validateRecord(r, opt) }));
   const ok = results.filter(r => r.ok);
   const dups = screenBatch(ok.map(r => ({ ...r.record, _row: r.row })), existing);
   ok.forEach((r, i) => { r.dups = dups[i]; });
   results.forEach(r => { r.dups ??= []; });
-  return { format, sheet, header, results };
+  return { header, results };
 }
 
 /**
@@ -74,7 +89,7 @@ export async function readTabular(name, bytes, existing = [], opt = {}) {
  * For 'somatotype' the entries are returned unconverted: the caller converts them with
  * convertSomaEntries() using the options chosen by the user (group column, ID mode, components).
  */
-export async function readInput(name, bytes, existing = [], { format = 'auto' } = {}) {
+export async function readInput(name, bytes, existing = [], { format = 'auto', ...opt } = {}) {
   if (/\.soma$/i.test(name) || (bytes[0] === 0x52 && bytes[1] === 0x45 && bytes[2] === 0x56 && bytes[3] === 0x4F)) {
     const { rows } = parseSoma(bytes);
     const entries = somaRowsToEntries(rows);
@@ -100,7 +115,7 @@ export async function readInput(name, bytes, existing = [], { format = 'auto' } 
     const { entries, unknown } = tableToSomaEntries(table);
     return { kind: 'somatotype', format: fmt, sheet, entries, unknown, sources: groupSourceSummary(entries) };
   }
-  return { kind: 'template', ...(await readTabular(name, bytes, existing)) };
+  return { kind: 'template', ...(await readTabular(name, bytes, existing, opt)) };
 }
 
 /** Rows for the error report (row, athlete, field, code, value). Messages are added by the UI in the export language. */

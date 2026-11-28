@@ -76,3 +76,21 @@ test('axis label modes: words, abbreviations, silhouettes; shorter labels give a
   const b = somatochartSVG(data, { widthCm: 6, axisMode: 'icons' }).svg;
   assert.ok(arcR(b) > arcR(a));
 });
+
+test('trajectory layout: start/end markers, arrows between markers, numbers inside or grouped beside coinciding visits', async () => {
+  const { trackLayout } = await import('../../src/export/tracklayout.js');
+  const pts = [{ x: 0, y: 0, visit: 1 }, { x: 100, y: 0, visit: 2 }, { x: 101, y: 1, visit: 5 }, { x: 200, y: 50, visit: 7 }];
+  const L = trackLayout(pts, { r: 8, font: 9, color: '#0072b2', numbers: true });
+  assert.deepEqual(L.markers.map(m => m.kind), ['start', 'mid', 'mid', 'end']);
+  assert.equal(L.markers[0].fill, '#fff'); assert.ok(L.markers[3].ring > L.markers[3].r);
+  assert.equal(L.arrows.length, 2);                                 // the 2→5 segment is hidden under the markers
+  for (const a of L.arrows) assert.ok(a.x > 10 && a.x < 190);       // arrows sit between markers
+  const inside = L.labels.filter(l => l.inside).map(l => l.text), outside = L.labels.filter(l => !l.inside);
+  assert.deepEqual(inside, ['1', '7']);
+  assert.equal(outside.length, 1); assert.equal(outside[0].text, '2, 5'); assert.ok(outside[0].leader);
+  assert.deepEqual([pts[1].x, pts[2].x], [100, 101]);               // coordinates untouched
+  const off = trackLayout(pts, { r: 8, font: 9, color: '#0072b2', numbers: false });
+  assert.equal(off.labels.length, 0); assert.equal(off.markers.length, 4); assert.equal(off.arrows.length, 2);
+  const prog = trackLayout(pts, { r: 8, color: '#0072b2', progression: true });
+  assert.notEqual(prog.markers[1].fill, prog.markers[2].fill);
+});

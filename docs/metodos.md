@@ -155,6 +155,59 @@ Cinco modos, elegibles por separado para la somatocarta única (pestaña Somatoc
 
 Las siluetas son dibujos propios y simples: corporal redondeado para endomorfia, tronco en V para mesomorfia y figura delgada para ectomorfia. Todos los rótulos quedan fuera del contorno: mesomorfia sobre su vértice, endomorfia y ectomorfia sobre la prolongación de su eje. Los márgenes se calculan con el modo elegido, así que con rótulos cortos o siluetas la somatocarta ocupa más del ancho del panel. Valores por defecto: palabra completa en la somatocarta única y abreviatura en la figura compuesta.
 
+## 15. Edad decimal (`src/core/age.js`) — v0.12.0
+- **Cálculo:** días calendario transcurridos entre la fecha de nacimiento y la fecha de evaluación divididos por 365,25. Las fechas se tratan como días UTC (AAAA-MM-DD), así que el huso horario nunca las desplaza. La precisión interna es completa y la interfaz muestra dos decimales.
+- **Por visita:** la edad se calcula para cada evaluación. Si falta una de las dos fechas, el cálculo queda vacío.
+- **Errores:** una fecha de nacimiento inválida (por ejemplo, 30/02) o posterior a la evaluación se marca como error en el formulario y en la fila importada.
+- **Edad informada:** cuando la fuente trae la edad sin las fechas (por ejemplo, SOMATOTYPE o una columna «Edad»), se guarda como `age_reported` y se identifica como «edad informada».
+- **Prioridad y tolerancia:** si existen ambas fechas, se usa la edad calculada. Se señala una discrepancia cuando |calculada − informada| > 0,1 año (≈ 37 días). Si la edad informada es un número entero (años cumplidos), se compara con la parte entera de la calculada.
+- **Dato del atleta:** la fecha de nacimiento es única por atleta. Al ingresar otra visita se recupera; si una importación trae una fecha distinta, se pide una decisión antes de sobrescribir.
+- **Privacidad:** la fecha de nacimiento se guarda en el proyecto local y queda excluida por defecto de los datos exportados y del paquete para manuscrito. La edad decimal sí se exporta.
+
+## 16. Campos del proyecto (`src/core/fields.js`)
+- **Definición:** cada campo tiene nombre, tipo (texto libre, lista de selección única o número), orden, ámbito (ficha del atleta o cada evaluación), estado activo y la marca de dato sensible. Las opciones de lista se crean, renombran y eliminan en la tarjeta «Campos del proyecto».
+- **Identificadores estables:** los identificadores internos (`f_…`, o fijos en los ejemplos: `position`, `bjj_style`, `nationality`, `ethnicity`) no dependen del nombre visible. Renombrar un campo o una opción no altera los registros, porque los valores de lista se guardan por el identificador de la opción.
+- **Desactivar y eliminar:** desactivar oculta el campo del formulario y conserva sus valores; al reactivarlo reaparecen. Eliminarlo pide confirmación y borra los valores.
+- **Ejemplos editables:**
+  - fútbol: «Posición de juego» (Arquero, Defensa, Mediocampista, Delantero);
+  - BJJ: «Estilo de lucha» (Guardero, Pasador, Mixto);
+  - «Nacionalidad»;
+  - «Etnia / autoidentificación étnica», marcada como sensible. Admite valores faltantes y la opción «Prefiere no responder», distinta de un faltante. Las demás categorías las define el usuario según su protocolo y solo con información declarada.
+- **Ámbito:** los campos del atleta (por ejemplo, nacionalidad) se mantienen iguales en todas sus visitas; los discordantes se resuelven con una decisión explícita. Los campos por evaluación (posición, estilo) conservan su evolución.
+- **Migración:** la antigua columna «Posición» pasa, al abrir el proyecto, a un campo de lista con identificador `position`, con sus valores y sin duplicarse. Activar luego el ejemplo de fútbol reutiliza ese campo y solo agrega las opciones que falten. Los proyectos `.somaproj` de versiones anteriores (formato 1) se abren sin cambios; al guardar se escribe el formato 2.
+- **Filtros:** se combinan entre sí y se aplican a todas las pestañas: rango de edad [desde, hasta) y, por campo, valores de lista o texto (incluido «Sin dato») o un rango numérico. Ejemplo: «Defensa + edad de 17 a menos de 19».
+- **Agrupar por un campo:** puntos y medias en 2D y 3D, tablas descriptivas, categorías y tabla maestra usan la categoría del campo como grupo. Si el campo es sensible, se muestran solo categorías agregadas y no se identifican individuos al seleccionar puntos.
+- **Tabla cruzada:** dos variables categóricas, con n, % por columna (denominador: total de la columna), total por fila y recuento de faltantes. Usa la misma regla de una evaluación por atleta que la pestaña Grupos.
+- **Tabla maestra:** puede comparar por grupo, por cualquier campo categórico o por grupo × campo. La fila de edad usa la edad decimal.
+
+## 17. Importación con asignación de columnas (`src/core/headers.js`, `src/io/project.js`)
+- **Reconocimiento automático:** las columnas se reconocen por la clave entre corchetes que escribe la plantilla maestra («Talla (cm) [height_cm]», «Estilo de lucha [bjj_style]»), por alias en español e inglés (fecha de nacimiento, edad) o por el nombre o identificador de un campo del proyecto. En la vista previa cada columna puede reasignarse a un dato, a un campo existente o a un campo nuevo.
+- **Valores fuera de las listas:** se señalan; el usuario los asigna a una opción, los agrega como opción nueva o los deja vacíos. Nunca se agregan sin su decisión. Los cambios a las definiciones se aplican al proyecto solo al confirmar la importación.
+- **Vista previa:** muestra filas válidas, errores, advertencias, atletas nuevos, visitas nuevas de atletas existentes, coincidencias con evaluaciones guardadas y datos del atleta por resolver. Para las coincidencias se elige entre importar y marcar (política anterior), omitir, o actualizar fecha de nacimiento, edad y campos de la evaluación guardada.
+
+## 18. Plantilla maestra de Excel (`src/io/template.js`)
+- **Columnas:** las obligatorias (ID, grupo, fecha, visita y las 10 medidas) siempre se incluyen, con su unidad en el encabezado. Las opcionales (fecha de nacimiento, edad informada y campos activos) se eligen y ordenan en «Configurar plantilla maestra». La configuración se guarda en el proyecto.
+- **Hoja «Evaluaciones»:** una fila por evaluación, con el mismo ID en todas las visitas de un atleta. Las columnas de fecha tienen formato de fecha, y las listas desplegables muestran las opciones del proyecto (avisan sin bloquear, para permitir pegar valores).
+- **Hoja «Diccionario»:** significado, tipo, formato y unidad, obligatoriedad, opciones admitidas y rangos de control de cada columna. Una hoja oculta «Listas» alimenta los desplegables.
+- **Al importar:** se valida todo de nuevo, incluso los valores pegados desde otra planilla, y la edad decimal se calcula si están ambas fechas. Las plantillas anteriores (CSV y XLSX con claves simples) siguen siendo compatibles.
+
+## 19. Seguimiento longitudinal y panel de trayectoria (`src/export/tracklayout.js`)
+- **Geometría compartida:** la Canvas de Seguimiento y el SVG de la figura compuesta usan la misma geometría, así que muestran la misma imagen.
+- **Lectura de la trayectoria:**
+  - las visitas se unen en orden cronológico; los segmentos terminan en el borde de los marcadores y una flecha discreta marca la dirección en el centro de cada segmento visible;
+  - la primera visita es un círculo vacío con borde grueso y la última un círculo lleno con anillo, distinguibles en escala de grises;
+  - la progresión de color (claro → oscuro) es opcional.
+- **Números de visita:** opcionales; se guarda la preferencia. Se muestra el número original de la visita, que se conserva al filtrar o elegir un intervalo. Va dentro del círculo cuando cabe. Si los marcadores se superponen, las coordenadas no cambian y las visitas comparten una etiqueta externa con línea guía (por ejemplo, «4, 7»). Al desactivarlos se conservan puntos, flechas y marcadores de inicio y fin. En la vista interactiva, un clic en una visita muestra su detalle.
+- **Distancias:**
+  - distancia migratoria acumulada = Σ SAD entre visitas consecutivas del intervalo;
+  - SAD neta = SAD entre la primera y la última visita del intervalo;
+  - ambas se calculan con `trajectory()` sobre los mismos registros en Seguimiento y en la figura compuesta. Una prueba comprueba que coinciden.
+- **Tabla de visitas:** puede mostrar la columna «Edad decimal», vacía cuando falta el dato.
+- **Panel «Trayectoria longitudinal» en Figura compuesta:** se configura por panel: atleta, intervalo, alias para publicación (por defecto «Atleta N», sin el ID), números de visita, ajuste a la trayectoria y distancias en el panel, en la leyenda o ninguna. Con el ajuste, un recuadro muestra la somatocarta completa y la zona ampliada. La configuración se aplica en la vista previa, en SVG, PNG y TIFF y en el paquete para manuscrito.
+
+## 20. Columnas de los datos exportados
+Se eligen en «Columnas de los datos exportados» y se aplican a «Exportar datos» y, si se activa, al archivo `datos_individuales.csv` del paquete para manuscrito (desactivado por defecto). Por defecto se excluyen la fecha de nacimiento y los campos sensibles; se incluyen la edad decimal y su origen.
+
 ## Referencias
 Verificada contra la fuente: Carter (2002), en `referencias/`. DOI de Heath y Carter (1967), Cressie et al. (1986) e Irurtia Amigó et al. (2009) tomados del encargo. Los demás datos bibliográficos se escribieron sin acceso al texto y deben **verificarse** antes de citarlos (marcados con †).
 

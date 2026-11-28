@@ -165,7 +165,7 @@ export class Chart2D {
     }
     for (const tr of this.data.tracks ?? []) {
       drawTrack(ctx, tr.visits.map(v => { const [x, y] = L.toPx(v.X, v.Y); return { x, y, visit: v.visit }; }), tr.style,
-        { dpr: L.dpr, ink, surface, startLabel: this.opt.startLabel ?? 'start', endLabel: this.opt.endLabel ?? 'end', grey: this.opt.grey });
+        { dpr: L.dpr, ink, surface, grey: this.opt.grey, numbers: !!this.opt.trackNumbers, progression: !!this.opt.trackProgression });
     }
     if (this.selected) {
       const [x, y] = L.toPx(this.selected.X, this.selected.Y);
@@ -179,7 +179,7 @@ export class Chart2D {
     const r = this.c.getBoundingClientRect(), d = this.L.dpr;
     const mx = (e.clientX - r.left) * d, my = (e.clientY - r.top) * d;
     let best = null, bd = (10 * d) ** 2;
-    const cand = [...(this.opt.showMeans ? this.data.means : []), ...(this.opt.showPoints ? this.data.points : [])];
+    const cand = [...(this.opt.showMeans ? this.data.means : []), ...(this.opt.showPoints ? this.data.points : []), ...(this.data.tracks ?? []).flatMap(t => t.visits.map(v => ({ ...v, isVisit: true, athlete_id: t.athlete_id, alias: t.alias })))];
     for (const p of cand) {
       const [x, y] = this.L.toPx(p.X, p.Y); const dd = (x - mx) ** 2 + (y - my) ** 2;
       if (dd < bd) { bd = dd; best = p; }

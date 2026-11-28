@@ -93,7 +93,7 @@ export function masterTable(M, o) {
   const rows = M.rows.map(r => [t('mv_' + r.key) + (r.test && r.test.p < M.alpha ? '*' : ''), ...r.cells.map(c => cell(r, c)), cell(r, r.total),
     ...(tested ? (r.test ? [`${st(r.test.F)} (${r.test.df1}, ${r.test.df2})`, pv(r.test.p), st(r.test.eta2)] : ['–', '–', '–']) : [])]);
   const notes = [t('mt_note_values')];
-  if (tested) notes.push(t('mt_note_star', { a: alpha, f: t('mt_by_' + M.by) }), t('mt_note_letters', { a: alpha }), t('mt_note_eta'));
+  if (tested) notes.push(t('mt_note_star', { a: alpha, f: (o.byLabel ?? t('mt_by_' + M.by)) }), t('mt_note_letters', { a: alpha }), t('mt_note_eta'));
   if (M.repeated) notes.push(t('note_repeated', { n: M.repeated }));
   if (M.sanova && tested) notes.push(t('mt_note_sanova', { d1: M.sanova.df1, d2: M.sanova.df2, f: st(M.sanova.F), p: pEq(M.sanova.p), df: t(M.sanova.dfRule === 'cressie' ? 'df_cressie' : 'df_carter') }));
   if (M.chi) notes.push(t('mt_note_chi', { df: M.chi.df, x2: st(M.chi.x2), p: pEq(M.chi.p), v: st(M.chi.cramerV) }) + (M.chi.monteCarlo ? ` ${t('mt_note_mc', { p: pEq(M.chi.monteCarlo.p) })}` : '') + '.');
@@ -102,7 +102,7 @@ export function masterTable(M, o) {
   if (M.excluded) notes.push(t('mt_note_excluded', { n: M.excluded }));
   if (M.small?.length) notes.push(t('mt_note_small', { m: M.minN, l: M.small.map(x => `${x.name} (n = ${x.n})`).join(', ') }));
   if (o.ruleNote) notes.push(o.ruleNote);
-  return { id: 'master', title: t('t_master', { f: t('mt_by_' + M.by) }), head, rows, note: notes.join(' ') };
+  return { id: 'master', title: t('t_master', { f: (o.byLabel ?? t('mt_by_' + M.by)) }), head, rows, note: notes.join(' ') };
 }
 
 /** CSV rows for one table: caption row, header, body, note row (delimiter chosen by the caller). */

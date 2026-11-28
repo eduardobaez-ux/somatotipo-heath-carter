@@ -128,7 +128,7 @@ export class Chart3D {
     }
     for (const tr of this.data.tracks ?? []) {
       drawTrack(ctx, tr.visits.map(v => { const q = P(v.endo, v.meso, v.ecto); return { x: q[0], y: q[1], visit: v.visit }; }), tr.style,
-        { dpr, ink, surface, startLabel: this.opt.startLabel ?? 'start', endLabel: this.opt.endLabel ?? 'end', grey: this.opt.grey });
+        { dpr, ink, surface, grey: this.opt.grey, numbers: !!this.opt.trackNumbers, progression: !!this.opt.trackProgression });
     }
     if (this.selected) {
       const [x, y] = P(this.selected.endo, this.selected.meso, this.selected.ecto);

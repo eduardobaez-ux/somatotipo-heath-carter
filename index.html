@@ -48,8 +48,10 @@
             <label><span data-i18n="group">Grupo</span><input name="group" list="group-list" required><datalist id="group-list"></datalist></label>
             <label><span data-i18n="date">Fecha</span><input name="date" type="date" required></label>
             <label><span data-i18n="visit">Visita</span><input name="visit" type="number" min="1" step="1" value="1" required></label>
-            <label class="wide"><span data-i18n="position">Posición</span><input name="position"></label>
+            <label><span data-i18n="birth_date">Fecha de nacimiento</span><input name="birth_date" type="date" aria-describedby="m-birth_date age-preview"><span class="field-msg" id="m-birth_date"></span></label>
+            <p class="note age-preview" id="age-preview" aria-live="polite"></p>
           </div>
+          <div id="field-inputs" class="fields f-session"></div>
         </fieldset>
         <fieldset>
           <legend data-i18n="form_measures">Medidas</legend>
@@ -76,7 +78,28 @@
             <button type="button" id="btn-export-csv" class="ghost" data-i18n="export_data_csv">Exportar datos (CSV)</button>
             <button type="button" id="btn-export-xlsx" class="ghost" data-i18n="export_data_xlsx">Exportar datos (XLSX)</button>
           </div>
+          <details class="tpl"><summary data-i18n="xc_title">Columnas de los datos exportados</summary>
+            <p class="note" data-i18n="xc_help"></p><div id="export-cols" class="checks"></div></details>
           <p class="status" id="project-status" role="status"></p>
+        </section>
+        <section class="card" aria-labelledby="h-fields">
+          <h2 id="h-fields" data-i18n="pf_title">Campos del proyecto</h2>
+          <p class="note" data-i18n="pf_help"></p>
+          <div class="actions" id="pf-presets">
+            <span class="note" data-i18n="pf_presets">Ejemplos:</span>
+            <button type="button" class="ghost mini" data-preset="football_position" data-i18n="pf_p_football">Fútbol: posición de juego</button>
+            <button type="button" class="ghost mini" data-preset="bjj_style" data-i18n="pf_p_bjj">BJJ: estilo de lucha</button>
+            <button type="button" class="ghost mini" data-preset="nationality" data-i18n="fp_nationality">Nacionalidad</button>
+            <button type="button" class="ghost mini" data-preset="ethnicity" data-i18n="pf_p_ethnicity">Etnia / autoidentificación</button>
+          </div>
+          <div id="pf-list" class="pf-list"></div>
+          <form id="pf-new" class="fields pf-new" autocomplete="off">
+            <label><span data-i18n="pf_name">Nombre del campo</span><input name="name" required></label>
+            <label><span data-i18n="pf_type">Tipo</span><select name="type"><option value="select" data-i18n="ft_select">Lista de selección única</option><option value="text" data-i18n="ft_text">Texto libre</option><option value="number" data-i18n="ft_number">Número</option></select></label>
+            <label><span data-i18n="pf_scope">Ámbito</span><select name="scope"><option value="visit" data-i18n="scope_visit">Cada evaluación</option><option value="athlete" data-i18n="scope_athlete">Ficha del atleta</option></select></label>
+            <button type="submit" class="mini" data-i18n="pf_add">Agregar campo</button>
+          </form>
+          <p class="status" id="pf-status" role="status"></p>
         </section>
         <section class="card" aria-labelledby="h-import">
           <h2 id="h-import" data-i18n="import_title">Importar CSV o XLSX</h2>
@@ -93,6 +116,12 @@
             <button type="button" id="btn-template-xlsx" class="ghost" data-i18n="template_xlsx">Plantilla XLSX</button>
             <button type="button" id="btn-demo" class="ghost" data-i18n="load_demo">Cargar ejemplo sintético</button>
           </div>
+          <details class="tpl" id="tpl-box">
+            <summary data-i18n="tpl_config">Configurar plantilla maestra</summary>
+            <p class="note" data-i18n="tpl_help"></p>
+            <div id="tpl-cols"></div>
+          </details>
+          <div class="actions"><button type="button" id="btn-master-template" class="primary mini" data-i18n="tpl_download">Descargar plantilla Excel (.xlsx)</button></div>
           <div id="import-preview"></div>
         </section>
         <section class="card" aria-labelledby="h-records">
@@ -116,6 +145,18 @@
         <fieldset><legend data-i18n="groups">Grupos</legend><div id="filter-groups" class="checks"></div></fieldset>
         <label><span data-i18n="visits">Visitas</span>
           <select id="filter-visit"></select></label>
+        <label><span data-i18n="group_by">Agrupar por</span><select id="group-by"></select></label>
+        <p class="note" id="group-by-note"></p>
+        <details class="cfilters" id="cfilters" open>
+          <summary data-i18n="cf_title">Filtros por características</summary>
+          <div class="fields">
+            <label><span data-i18n="cf_age_min">Edad desde (≥)</span><input type="number" id="cf-age-min" step="0.5" min="0" max="100" inputmode="decimal"></label>
+            <label><span data-i18n="cf_age_max">hasta (&lt;)</span><input type="number" id="cf-age-max" step="0.5" min="0" max="100" inputmode="decimal"></label>
+          </div>
+          <div id="cf-fields"></div>
+          <p class="note" data-i18n="cf_note"></p>
+          <button type="button" class="ghost mini" id="cf-clear" data-i18n="cf_clear">Quitar filtros</button>
+        </details>
         <label><span data-i18n="ax_title">Rótulos de los ejes</span><select id="opt-axis">
             <option value="full" data-i18n="ax_full">Palabra completa</option>
             <option value="short" data-i18n="ax_short">Abreviatura (ENDO, MESO, ECTO)</option>
@@ -191,13 +232,14 @@
           <option value="carter" data-i18n="df_carter">Carter (k−1, N−k)</option>
           <option value="cressie" data-i18n="df_cressie">Cressie et al. (3(k−1), 3(N−k))</option></select></label>
         <fieldset><legend data-i18n="mt_title">Tabla maestra</legend>
-          <label><span data-i18n="mt_by">Comparar por</span><select id="mt-by">
-            <option value="group" data-i18n="mt_by_group">grupo</option>
-            <option value="position" data-i18n="mt_by_position">posición</option>
-            <option value="group_position" data-i18n="mt_by_group_position">grupo y posición</option></select></label>
+          <label><span data-i18n="mt_by">Comparar por</span><select id="mt-by"></select></label>
           <label><span data-i18n="mt_alpha">Nivel de significación (α)</span><select id="mt-alpha">
             <option value="0.05">0,05</option><option value="0.01">0,01</option></select></label>
           <label><span data-i18n="mt_min">n mínimo por columna</span><input type="number" id="mt-min" min="2" max="100" step="1"></label>
+        </fieldset>
+        <fieldset><legend data-i18n="xt_title">Tabla cruzada</legend>
+          <label><span data-i18n="xt_rows">Filas</span><select id="xt-a"></select></label>
+          <label><span data-i18n="xt_cols">Columnas</span><select id="xt-b"></select></label>
         </fieldset>
         <fieldset><legend data-i18n="decimals">Decimales</legend>
           <div class="fields">
@@ -254,6 +296,17 @@
         <h2 id="h-long" data-i18n="long_title">Seguimiento</h2>
         <label><span data-i18n="long_search">Buscar atleta (ID)</span><input id="long-id" list="long-ids" autocomplete="off"><datalist id="long-ids"></datalist></label>
         <p class="note" id="long-count"></p>
+        <fieldset><legend data-i18n="lg_interval">Intervalo</legend>
+          <div class="fields">
+            <label><span data-i18n="lg_from">Desde la visita</span><select id="long-from"></select></label>
+            <label><span data-i18n="lg_to">Hasta la visita</span><select id="long-to"></select></label>
+          </div></fieldset>
+        <fieldset class="checks"><legend data-i18n="lg_display">Presentación</legend>
+          <label><input type="checkbox" id="long-numbers"> <span data-i18n="lg_numbers">Mostrar números de visita</span></label>
+          <label><input type="checkbox" id="long-progression"> <span data-i18n="lg_progression">Progresión de color según el orden</span></label>
+          <label><input type="checkbox" id="long-age"> <span data-i18n="lg_age_col">Mostrar edad decimal en la tabla</span></label>
+        </fieldset>
+        <div class="track-legend" id="long-legend"></div>
         <fieldset><legend data-i18n="trans_title">Matriz de transición</legend>
           <div class="fields">
             <label><span data-i18n="trans_from">Desde</span><select id="trans-a"></select></label>
@@ -275,6 +328,7 @@
             <canvas id="l3d" role="img" aria-label="Trayectoria 3D" tabindex="0" hidden></canvas>
           </div>
         </div>
+        <div id="long-sel" class="selection" aria-live="polite"></div>
         <div id="long-out" class="stack" aria-live="polite"></div>
       </div>
     </div>

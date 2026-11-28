@@ -9,6 +9,9 @@ Convención estable de intercambio (CSV, XLSX, `.somaproj`): encabezados en ingl
 | `date` | Fecha de la evaluación | Assessment date | AAAA-MM-DD | sí | fecha inexistente | — |
 | `visit` | Número de visita (entero ≥ 1) | Visit number (integer ≥ 1) | — | sí | < 1 o no entero | — |
 | `position` | Posición deportiva | Playing position | — | no | — | — |
+| `birth_date` | Fecha de nacimiento (dato del atleta) | Date of birth (athlete data) | AAAA-MM-DD, DD/MM/AAAA o fecha de Excel | no | posterior a la evaluación | — |
+| `age_reported` | Edad informada (años), si no hay fechas | Reported age (years), when dates are missing | años | no | < 0 o > 100 | discrepancia > 0,1 año con la calculada |
+| `[id]` de un campo del proyecto | Campos definidos en «Campos del proyecto»; la plantilla maestra escribe «Nombre [id]» | Project fields; the master template writes “Name [id]” | según el tipo | no | número no numérico | opción fuera de la lista |
 | `height_cm` | Talla | Stature | cm | sí | < 100 o > 230 | < 140 o > 210 |
 | `mass_kg` | Masa corporal | Body mass | kg | sí | < 20 o > 250 | < 35 o > 160 |
 | `triceps_mm` | Pliegue tricipital | Triceps skinfold | mm | sí | < 1 o > 70 | < 2,5 o > 45 |
@@ -47,3 +50,5 @@ También se rechaza la fila si un perímetro corregido (perímetro − pliegue/1
 ## Una evaluación por atleta (comparaciones de grupos independientes)
 
 `first` (la más antigua por fecha y visita), `last` (la más reciente) o `visit:N` (excluye a quien no tiene la visita N). Se informan los empates (registros con igual fecha y visita) y los atletas con evaluaciones en más de un grupo.
+
+**Desde v0.12.0:** `position` pasa a ser el campo del proyecto con identificador `position` (se migra al abrir proyectos anteriores). La edad decimal se calcula como días entre `birth_date` y `date` / 365,25 (ver `docs/metodos.md`, sección 15).

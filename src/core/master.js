@@ -5,14 +5,21 @@ import { onePerAthlete } from './select.js';
 import { compareGroups, holm } from './compare.js';
 import { anova1, fSurvival, mean, sd } from './stats.js';
 import { categoryTable, categoryChiSquare } from './categories.js';
+import { categoryOf } from './fields.js';
 
 /** Superscript letters (Unicode, no "q") used to name the columns: a, b, c… */
 export const LETTERS = 'abcdefghijklmnoprstuvwxyz'.split('');
 const SUP = { a: 'ᵃ', b: 'ᵇ', c: 'ᶜ', d: 'ᵈ', e: 'ᵉ', f: 'ᶠ', g: 'ᵍ', h: 'ʰ', i: 'ⁱ', j: 'ʲ', k: 'ᵏ', l: 'ˡ', m: 'ᵐ', n: 'ⁿ', o: 'ᵒ', p: 'ᵖ', r: 'ʳ', s: 'ˢ', t: 'ᵗ', u: 'ᵘ', v: 'ᵛ', w: 'ʷ', x: 'ˣ', y: 'ʸ', z: 'ᶻ' };
 export const sup = letters => letters.map(l => SUP[l] ?? `(${l})`).join('');
 
+/** Factors: 'group', 'field:<id>', 'group_field:<id>' (legacy 'position' / 'group_position' still accepted). */
 export const FACTORS = ['group', 'position', 'group_position'];
-const factorValue = (r, by) => {
+const factorValue = (r, by, defs) => {
+  if (by.startsWith('field:') || by.startsWith('group_field:')) {
+    const v = categoryOf(r, by.slice(by.indexOf(':') + 1), defs);
+    if (v == null) return null;
+    return by.startsWith('group_') ? `${r.group} · ${v}` : v;
+  }
   const pos = String(r.position ?? '').trim();
   if (by === 'position') return pos || null;
   if (by === 'group_position') return pos ? `${r.group} · ${pos}` : null;
@@ -20,7 +27,7 @@ const factorValue = (r, by) => {
 };
 
 export const MASTER_VARS = [
-  { key: 'age', get: r => num(r.extra?.age) },
+  { key: 'age', get: r => num(r.age ?? r.extra?.age) },
   { key: 'height_cm', get: r => num(r.measures?.height_cm) },
   { key: 'mass_kg', get: r => num(r.measures?.mass_kg) },
   { key: 'hwr', get: r => num(r.hwr) },
@@ -48,12 +55,12 @@ const lettersFrom = (pairs, k, alpha) => Array.from({ length: k }, (_, g) =>
  * @param {object[]} records assessments (already filtered by the caller)
  * @param {{by?:string, rule?:string, df?:string, alpha?:number, mc?:object}} o
  */
-export function masterComparison(records, { by = 'group', rule = 'first', df = 'carter', alpha = 0.05, minN = 2, mc = { monteCarlo: 'auto' } } = {}) {
+export function masterComparison(records, { by = 'group', rule = 'first', df = 'carter', alpha = 0.05, minN = 2, mc = { monteCarlo: 'auto' }, defs = [] } = {}) {
   let rows = records, selection = null;
   if (rule !== 'all') { selection = onePerAthlete(records, rule); rows = selection.rows; }
   const noLevel = [];
   const all = [];
-  for (const r of rows) { const v = factorValue(r, by); if (v == null) noLevel.push(r); else all.push({ ...r, group: v }); }
+  for (const r of rows) { const v = factorValue(r, by, defs); if (v == null) noLevel.push(r); else all.push({ ...r, group: v }); }
   // levels with fewer than minN assessments are left out of the table (and named in the note)
   const cnt = new Map(); for (const r of all) cnt.set(r.group, (cnt.get(r.group) ?? 0) + 1);
   const small = [...cnt].filter(([, n]) => n < minN).map(([name, n]) => ({ name, n })).sort((a, b) => a.name.localeCompare(b.name));

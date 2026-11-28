@@ -1,6 +1,6 @@
 // Header normalisation: maps Spanish/English column names to the stable interchange keys.
 // SPDX-License-Identifier: MIT
-import { COLUMNS } from './model.js';
+import { COLUMNS, OPTIONAL_COLUMNS } from './model.js';
 
 export const norm = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '')
   .toLowerCase().replace(/\(.*?\)/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
@@ -11,6 +11,8 @@ const ALIASES = {
   group: ['grupo', 'equipo', 'grupo o equipo', 'team', 'group team'],
   date: ['fecha', 'fecha evaluacion', 'fecha de evaluacion', 'test date', 'assessment date'],
   visit: ['visita', 'n visita', 'numero de visita', 'visit number', 'session', 'sesion'],
+  birth_date: ['fecha de nacimiento', 'fecha nacimiento', 'nacimiento', 'f nacimiento', 'birth date', 'date of birth', 'dob', 'birthdate'],
+  age_reported: ['edad', 'edad decimal', 'edad informada', 'edad anos', 'age', 'age years', 'reported age', 'decimal age'],
   position: ['posicion', 'posicion deportiva', 'puesto', 'position', 'playing position'],
   height_cm: ['talla', 'estatura', 'altura', 'height', 'stature', 'talla cm', 'estatura cm', 'height cm'],
   mass_kg: ['masa', 'peso', 'masa corporal', 'body mass', 'mass', 'weight', 'masa kg', 'peso kg', 'mass kg'],
@@ -24,19 +26,33 @@ const ALIASES = {
   femur_breadth_cm: ['femur', 'diametro femur', 'diametro de femur', 'diametro bicondilar femur', 'diametro bicondilar del femur', 'diametro biepicondilar del femur', 'femur b', 'femur breadth', 'biepicondylar femur breadth'],
 };
 const LOOKUP = new Map();
-for (const k of COLUMNS) { LOOKUP.set(norm(k), k); LOOKUP.set(norm(k.replace(/_/g, ' ')), k); }
+for (const k of [...COLUMNS, ...OPTIONAL_COLUMNS]) { LOOKUP.set(norm(k), k); LOOKUP.set(norm(k.replace(/_/g, ' ')), k); }
+/** Every key a column can be assigned to (besides project fields 'f:<id>'). */
+export const TARGET_KEYS = [...COLUMNS, ...OPTIONAL_COLUMNS];
+/** Stable key written by the app's own templates at the end of a header: «Talla (cm) [height_cm]». */
+const BRACKET = /\[([A-Za-z0-9_:]+)\]\s*$/;
 for (const [k, list] of Object.entries(ALIASES)) for (const a of list) LOOKUP.set(norm(a), k);
 
 /**
  * @param {any[]} header
- * @returns {{keys:(string|null)[], unknown:string[], missing:string[], duplicated:string[]}}
+ * @param {{fieldDefs?:object[], mapping?:Object<number,string|null>}} o mapping: manual assignment by column index
+ *   (a key, 'f:<id>' or null to ignore) that overrides the automatic one
+ * @returns {{keys:(string|null)[], auto:(string|null)[], unknown:string[], missing:string[], duplicated:string[]}}
  */
-export function mapHeader(header) {
-  const keys = header.map(h => LOOKUP.get(norm(h)) ?? null);
+export function mapHeader(header, { fieldDefs = [], mapping = {} } = {}) {
+  const byName = new Map();
+  for (const d of fieldDefs) { byName.set(norm(d.name), 'f:' + d.id); byName.set(norm(d.id), 'f:' + d.id); }
+  const auto = header.map(h => {
+    const b = BRACKET.exec(String(h ?? ''));
+    if (b) { const k = b[1]; if (TARGET_KEYS.includes(k)) return k; const id = k.replace(/^f:/, ''); if (fieldDefs.some(d => d.id === id)) return 'f:' + id; }
+    const n = norm(String(h ?? '').replace(BRACKET, ''));
+    return LOOKUP.get(n) ?? byName.get(n) ?? null;
+  });
+  const keys = auto.map((k, i) => (i in mapping ? mapping[i] : k) || null);
   const seen = new Map();
-  keys.forEach((k, i) => { if (k) seen.set(k, (seen.get(k) ?? 0) + 1); });
+  keys.forEach(k => { if (k) seen.set(k, (seen.get(k) ?? 0) + 1); });
   return {
-    keys,
+    keys, auto,
     unknown: header.filter((h, i) => !keys[i] && String(h ?? '').trim() !== '').map(String),
     missing: COLUMNS.filter(k => k !== 'position' && !seen.has(k)),
     duplicated: [...seen].filter(([, n]) => n > 1).map(([k]) => k),
@@ -44,9 +60,9 @@ export function mapHeader(header) {
 }
 
 /** Table (first row = header) → raw objects with interchange keys and source row numbers (1-based). */
-export function tableToRaw(rows) {
+export function tableToRaw(rows, opt = {}) {
   const [head = [], ...body] = rows;
-  const H = mapHeader(head);
+  const H = mapHeader(head, opt);
   const out = [];
   body.forEach((r, i) => {
     if (!r || r.every(v => v == null || String(v).trim() === '')) return;

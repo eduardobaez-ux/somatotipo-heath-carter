@@ -3,10 +3,16 @@
 import { MEASURES, somatotype } from './somatotype.js';
 import { classify } from './classify.js';
 import { toXY } from './geometry.js';
+import { parseFields } from './fields.js';
+import { decimalAge, ageMismatch } from './age.js';
 
 /** Stable interchange columns (CSV/XLSX). Order = template order. */
 export const COLUMNS = ['athlete_id', 'group', 'date', 'visit', 'position', ...MEASURES.map(m => m.key)];
 export const REQUIRED = ['athlete_id', 'group', 'date', 'visit', ...MEASURES.map(m => m.key)];
+/** Optional interchange columns: birth date (ISO or Excel date) and age reported by the source (years). */
+export const OPTIONAL_COLUMNS = ['birth_date', 'age_reported'];
+/** Plausible range of a reported age (years). */
+export const AGE_RANGE = { hard: [0, 100] };
 
 /**
  * Plausibility ranges. `hard` → error (row rejected); `soft` → warning (row kept, flagged for review).
@@ -71,13 +77,34 @@ function checkIdentity(raw, rec, errors) {
   else if (!Number.isInteger(visit) || visit < 1) errors.push({ field: 'visit', code: 'invalid_visit', value: raw.visit });
   rec.visit = visit;
   if (raw.extra && typeof raw.extra === 'object') rec.extra = { ...raw.extra };
+  // birth date and reported age (optional)
+  rec.birth_date = null; rec.age_reported = null;
+  if (str('birth_date')) {
+    rec.birth_date = parseDate(raw.birth_date);
+    if (!rec.birth_date) errors.push({ field: 'birth_date', code: 'invalid_date', value: raw.birth_date });
+    else if (rec.date && decimalAge(rec.birth_date, rec.date) < 0) errors.push({ field: 'birth_date', code: 'birth_after_eval', value: raw.birth_date });
+  }
+  if (str('age_reported') || typeof raw.age_reported === 'number') {
+    const a = parseNum(raw.age_reported);
+    if (Number.isNaN(a)) errors.push({ field: 'age_reported', code: 'not_numeric', value: raw.age_reported });
+    else if (a < AGE_RANGE.hard[0] || a > AGE_RANGE.hard[1]) errors.push({ field: 'age_reported', code: 'implausible', value: a });
+    else rec.age_reported = a;
+  }
+}
+/** Project field values (see fields.js); errors and warnings join the record's diagnostics. */
+function checkFields(raw, rec, errors, warnings, defs) {
+  const f = parseFields(raw, defs ?? []);
+  rec.fields = f.fields; errors.push(...f.errors); warnings.push(...f.warnings);
 }
 
-export function validateRecord(raw, { heightCorrected = true } = {}) {
+export function validateRecord(raw, { heightCorrected = true, fieldDefs } = {}) {
   const errors = [], warnings = [];
   const rec = {};
   const str = k => (raw[k] == null ? '' : String(raw[k]).trim());
   checkIdentity(raw, rec, errors);
+  checkFields(raw, rec, errors, warnings, fieldDefs);
+  if (rec.birth_date && rec.age_reported != null && ageMismatch(decimalAge(rec.birth_date, rec.date), rec.age_reported))
+    warnings.push({ field: 'age_reported', code: 'age_mismatch', value: rec.age_reported });
   const m = {};
   for (const { key } of MEASURES) {
     const v = parseNum(raw[key]);
@@ -113,10 +140,11 @@ export const COMPONENT_RANGE = { hard: [0, 16], soft: [0.1, 12] };
  * @param {object} raw identification fields (+ optional measures, extra)
  * @param {{endo, meso, ecto, hwr?}} stored component ratings as given by the source
  */
-export function validateStored(raw, stored) {
+export function validateStored(raw, stored, { fieldDefs } = {}) {
   const errors = [], warnings = [];
   const rec = {};
   checkIdentity(raw, rec, errors);
+  checkFields(raw, rec, errors, warnings, fieldDefs);
   const comp = {};
   for (const k of ['endo', 'meso', 'ecto']) {
     const v = parseNum(stored[k]);
@@ -145,9 +173,9 @@ export function validateStored(raw, stored) {
 /** Recompute derived fields (after option change or project load). */
 export function recompute(rec, opt) {
   if (rec.componentSource === 'stored') return rec;
-  const raw = { athlete_id: rec.athlete_id, group: rec.group, date: rec.date, visit: rec.visit, position: rec.position, ...rec.measures };
+  const raw = { athlete_id: rec.athlete_id, group: rec.group, date: rec.date, visit: rec.visit, birth_date: rec.birth_date, age_reported: rec.age_reported, fields: rec.fields, extra: rec.extra, ...rec.measures };
   const v = validateRecord(raw, opt);
-  return v.ok ? { ...rec, ...v.record, uid: rec.uid, source: rec.source } : rec;
+  return v.ok ? { ...rec, ...v.record, position: rec.position, uid: rec.uid, source: rec.source, review: rec.review, reviewed: rec.reviewed } : rec;
 }
 
 /** Duplicate key used for screening: same athlete, date and visit (group deliberately ignored). */

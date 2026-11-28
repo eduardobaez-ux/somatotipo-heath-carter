@@ -59,3 +59,17 @@ test('synthetic follow-up fixture through the normal importer: 2 groups, one ath
   assert.equal(tr.periodDays, 304);
   assert.deepEqual(allTrajectories(recs).map(x => x.athlete_id), ['F001']);
 });
+
+test('trajectory interval keeps original visit numbers; MD and net SAD on the interval', async () => {
+  const { trajectory } = await import('../../src/core/longitudinal.js');
+  const { sad } = await import('../../src/core/geometry.js');
+  const mk = (visit, date, endo, meso, ecto) => ({ athlete_id: 'Z', group: 'G', visit, date, endo, meso, ecto });
+  const R = [mk(1, '2019-01-01', 2, 5, 2), mk(2, '2020-06-01', 2.5, 5.5, 1.5), mk(4, '2022-02-01', 3, 6, 1), mk(5, '2023-01-01', 2.2, 5.1, 1.9)];
+  const all = trajectory(R, 'Z');
+  const part = trajectory(R, 'Z', { from: 2, to: 5 });
+  assert.deepEqual(part.visits.map(v => v.visit), [2, 4, 5]);
+  assert.equal(part.nAll, 4);
+  assert.ok(Math.abs(part.md - (sad(R[1], R[2]) + sad(R[2], R[3]))) < 1e-12);
+  assert.ok(Math.abs(part.net - sad(R[1], R[3])) < 1e-12);
+  assert.ok(Math.abs(all.md - (sad(R[0], R[1]) + part.md)) < 1e-12);
+});

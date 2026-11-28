@@ -14,6 +14,7 @@ Open-source web application to **calculate, visualise and compare the Heath–Ca
 - **Calculation**
   - Carter (2002) decimal equations in double precision, with review flags.
   - 13-category classification with documented rule precedence.
+- **Project data:** date of birth with decimal age per visit; project-specific fields (list, text or number, per athlete or per assessment) with football and BJJ examples; combined filters, grouping by field and cross tables; configurable Excel master template with dictionary and drop-down lists.
 - **Somatocharts**
   - Optional statistics: mean somatotype next to each mean and SAM in the legend; SANOVA and chi-square in a separate caption text, ready to copy.
   - 2D (Reuleaux outline, metric plane, exact boundaries of the 13 zones) and 3D (equal scale, rotate, zoom, pick).
@@ -64,7 +65,7 @@ See [docs/diccionario_datos.md](docs/diccionario_datos.md).
 ```bash
 npm test
 ```
-Runs 79 tests with `node:test` (Node ≥ 20); nothing to install.
+Runs 94 tests with `node:test` (Node ≥ 20); nothing to install.
 
 ```bash
 npm run audit -- "<folder or .soma/.txt file>"
