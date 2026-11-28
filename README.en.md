@@ -39,7 +39,7 @@ The app uses ES modules, so it needs a static server. For example:
 python3 tools/serve.py 8765
 ```
 
-Then open http://127.0.0.1:8765/. Launchers that start the server and open the browser are also included: `tools/abrir_somatotipo.sh` on Linux (`--stop` stops it) and `tools/abrir_somatotipo.bat` on Windows; the icon is in `assets/` (PNG and ICO). It also works on GitHub Pages or any static host, with no build step.
+Then open http://127.0.0.1:8765/. To install it with an icon on Linux: extract the ZIP and run `bash tools/instalar_linux.sh` (Python 3 only). Launchers that start the server and open the browser are also included: `tools/abrir_somatotipo.sh` on Linux (`--stop` stops it) and `tools/abrir_somatotipo.bat` on Windows; the icon is in `assets/` (PNG and ICO). It also works on GitHub Pages or any static host, with no build step.
 
 To get started, the **Data** tab has the **templates** (`templates/plantilla_somatotipo.csv` and `.xlsx`, with a bilingual dictionary) and a **synthetic example**.
 

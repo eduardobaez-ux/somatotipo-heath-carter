@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.." || exit 1
 PORT=8765
 URL="http://127.0.0.1:$PORT/"
 up() { (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; }
-if [ "$1" = "--stop" ]; then pkill -f "tools/serve.py $PORT" && echo "Servidor detenido."; exit 0; fi
+if [ "$1" = "--stop" ]; then pkill -f "python3 [t]ools/serve.py $PORT" && echo "Servidor detenido."; exit 0; fi
 if ! up; then
   command -v python3 >/dev/null || { notify-send "Somatotipo" "Falta Python 3" 2>/dev/null; echo "Falta Python 3"; exit 1; }
   nohup python3 tools/serve.py "$PORT" >/dev/null 2>&1 &
