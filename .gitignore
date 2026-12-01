@@ -5,3 +5,4 @@ playwright-report/
 *.soma
 .DS_Store
 _site/
+dist/

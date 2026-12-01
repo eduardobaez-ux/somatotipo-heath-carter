@@ -5,6 +5,7 @@ import { makeIndex, check } from '../core/duplicates.js';
 import { onePerAthlete } from '../core/select.js';
 import { compareGroups } from '../core/compare.js';
 import { masterComparison } from '../core/master.js';
+import { describeFull, profileVsGroup } from '../core/describe.js';
 import { categoryTable, categoryChiSquare } from '../core/categories.js';
 import { CAT_COLOR } from './catcolors.js';
 import { meanSomatotype } from '../core/stats.js';
@@ -25,7 +26,7 @@ import { makeT, fmtNum, fmtDate, fmtSoma } from './i18n.js';
 import { defaultStyle, drawSymbol, drawMean, SHAPES, CLOSED, PALETTE } from './symbols.js';
 import { overlapAnalysis } from '../core/overlap.js';
 import { trajectory, allTrajectories, transitionMatrix } from '../core/longitudinal.js';
-import { buildTables, tableToRows, tableToSheet, masterTable } from '../export/tables.js';
+import { buildTables, tableToRows, tableToSheet, masterTable, describeTable, profileTable } from '../export/tables.js';
 import { buildManifest, methodsText } from '../export/methods.js';
 import { somatochartSVG } from '../export/svg2d.js';
 import { chartStats, formatChartStats, figureCaption, FIG_STATS_DEFAULT } from '../export/figstats.js';
@@ -38,7 +39,7 @@ import { pxForCm, setPngDpi, encodeTiff } from '../io/raster.js';
 import { Chart2D } from './chart2d.js';
 import { Chart3D } from './chart3d.js';
 
-export const VERSION = '0.12.0';
+export const VERSION = '0.13.0';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -973,6 +974,7 @@ function renderGroups() {
     <tbody>${MT.rows.map(r => `<tr>${r.map((v, i) => `<td${i ? ' class="num"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
     <p class="note" id="master-note">${esc(MT.note)}</p></section>`;
   state.lastMaster = MT;
+  html += descCardHTML(recs, rule) + profileCardHTML(recs, rule);
   const S = c.selection;
   const ruleNote = S ? t('note_rule', { r: rules.find(r => r[0] === rule)[1], t: S.ties.length, m: S.multiGroup.length, x: S.excluded.length }) : '';
   html += table(t('t_desc'), [t('col_group'), t('col_n'), t('endo'), t('meso'), t('ecto'), t('col_mean_soma'), t('col_sam'), t('col_sav'), t('hwr')],
@@ -995,8 +997,72 @@ function renderGroups() {
   }
   out.innerHTML = html;
   $('btn-copy-master').addEventListener('click', () => copyTable(MT, $('btn-copy-master')));
+  $('btn-copy-desc')?.addEventListener('click', () => copyTable(state.lastDesc, $('btn-copy-desc')));
+  $('btn-copy-pv')?.addEventListener('click', () => copyTable(state.lastProfile, $('btn-copy-pv')));
   out.insertAdjacentHTML('beforeend', crossHTML(recs, rule));
 }
+// Full descriptive statistics and athlete-versus-group comparison (SOMATOTYPE "Describe" and "Compare a profile" reports).
+const selRows = (recs, rule) => rule === 'all' ? recs : onePerAthlete(recs, rule).rows;
+const byChrono = (a, b) => a.date.localeCompare(b.date) || a.visit - b.visit;
+/** Descriptive statistics of the whole sample or one group, with the per-athlete rule of the Groups tab. */
+function describeData(recs, rule, T = t) {
+  const rows = selRows(recs, rule);
+  const groups = [...new Set(rows.map(r => r.group))].sort((a, b) => a.localeCompare(b));
+  const scope = groups.includes(state.settings.descScope) ? state.settings.descScope : '';
+  return { D: describeFull(scope ? rows.filter(r => r.group === scope) : rows), groups, scope, label: scope || T('zm_total_lbl') };
+}
+/** One assessment of the chosen athlete against their group (or the whole sample) without that athlete. */
+function profileData(recs, rule, T = t) {
+  if (sensitiveGrouping()) return { blocked: true };
+  const P = state.settings.profile ?? {};
+  const athletes = [...new Set(recs.map(r => r.athlete_id))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  if (!athletes.includes(P.athlete)) return { athletes };
+  const own = recs.filter(r => r.athlete_id === P.athlete).sort(byChrono);
+  const rec = own.find(r => r.uid === P.uid) ?? own[own.length - 1];
+  const refKind = P.ref === 'total' ? 'total' : 'group';
+  const refAll = selRows(recs.filter(r => r.athlete_id !== P.athlete), rule);
+  const ref = refKind === 'total' ? refAll : refAll.filter(r => r.group === rec.group);
+  const refLabel = refKind === 'total' ? T('pv_ref_label_total') : T('pv_ref_label_group', { g: rec.group });
+  const athleteLabel = `${rec.athlete_id} (${T('visit').toLowerCase()} ${rec.visit}, ${fmtDate(rec.date, T === t ? state.settings.lang : state.settings.exportLang)})`;
+  return { athletes, own, rec, refKind, refLabel, athleteLabel, result: ref.length ? profileVsGroup(rec, ref) : null };
+}
+const rulesNoteShort = (T, rule) => rule === 'all' ? '' : T('note_rule_short', { r: rulesLabel(T, rule) });
+function descCardHTML(recs, rule) {
+  const X = describeData(recs, rule), L = state.settings.lang;
+  const tb = state.lastDesc = describeTable(X.D, { t, lang: L, dec: dec(), scopeLabel: X.label, ruleNote: rulesNoteShort(t, rule) });
+  const opts = [['', t('zm_total_lbl')], ...X.groups.map(g => [g, g])].map(([v, l]) => `<option value="${esc(v)}" ${v === X.scope ? 'selected' : ''}>${esc(l)}</option>`).join('');
+  return `<section class="card"><div class="row-between"><h3 class="cap">${esc(t('dt_title'))}</h3><button type="button" class="ghost mini" id="btn-copy-desc">${esc(t('copy_table'))}</button></div>
+    <label class="inline"><span>${esc(t('dt_scope'))}</span> <select id="dt-scope">${opts}</select></label>
+    <div class="table-wrap plain"><table class="tbl3"><caption>${esc(tb.title)}</caption><thead><tr>${tb.head.map((h, i) => `<th${i ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${tb.rows.map(r => `<tr>${r.map((v, i) => `<td${i ? ' class="num"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="note">${esc(tb.note)}</p></section>`;
+}
+function profileCardHTML(recs, rule) {
+  const X = profileData(recs, rule), L = state.settings.lang, P = state.settings.profile ?? {};
+  state.lastProfile = null;
+  const head = `<div class="row-between"><h3 class="cap">${esc(t('pv_title'))}</h3>${X.result ? `<button type="button" class="ghost mini" id="btn-copy-pv">${esc(t('copy_table'))}</button>` : ''}</div>`;
+  if (X.blocked) return `<section class="card">${head}<p class="note">${esc(t('pv_sensitive'))}</p></section>`;
+  const sel = (id, label, options, value) => `<label><span>${esc(label)}</span><select id="${id}">${options.map(([v, l]) => `<option value="${esc(v)}" ${v === value ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></label>`;
+  let html = `<section class="card">${head}<div class="fields">`
+    + sel('pv-athlete', t('pv_athlete'), [['', '—'], ...X.athletes.map(a => [a, a])], X.rec ? X.rec.athlete_id : '')
+    + (X.rec ? sel('pv-assess', t('pv_assess'), X.own.map(r => [r.uid, `${t('visit')} ${r.visit} · ${fmtDate(r.date, L)} · ${r.group}`]), X.rec.uid) : '')
+    + sel('pv-ref', t('pv_ref'), [['group', t('pv_ref_group')], ['total', t('pv_ref_total')]], P.ref === 'total' ? 'total' : 'group') + '</div>';
+  if (!X.rec) return html + `<p class="note">${esc(t('pv_choose'))}</p></section>`;
+  if (!X.result) return html + `<p class="note">${esc(t('pv_none_ref'))}</p></section>`;
+  const tb = state.lastProfile = profileTable(X.result, { t, lang: L, dec: dec(), athleteLabel: X.athleteLabel, refLabel: X.refLabel, ruleNote: rulesNoteShort(t, rule) });
+  return html + `<div class="table-wrap plain"><table class="tbl3"><caption>${esc(tb.title)}</caption><thead><tr>${tb.head.map((h, i) => `<th${i ? ' class="num"' : ''}>${esc(h)}</th>`).join('')}</tr></thead>
+    <tbody>${tb.rows.map(r => `<tr>${r.map((v, i) => `<td${i ? ' class="num"' : ''}>${esc(v)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>
+    <p class="note">${esc(tb.note)}</p></section>`;
+}
+$('cmp-out').addEventListener('change', e => {
+  const id = e.target.id, v = e.target.value;
+  if (id === 'dt-scope') state.settings.descScope = v;
+  else if (id === 'pv-athlete') state.settings.profile = { ...(state.settings.profile ?? {}), athlete: v, uid: null };
+  else if (id === 'pv-assess') state.settings.profile = { ...(state.settings.profile ?? {}), uid: v };
+  else if (id === 'pv-ref') state.settings.profile = { ...(state.settings.profile ?? {}), ref: v };
+  else return;
+  persist(); renderGroups();
+});
 const masterOpt = () => ({ by: 'group', alpha: 0.05, minN: 2, ...(state.settings.master ?? {}) });
 /** Factors of the master table: the current grouping, each categorical field and grouping × field. Legacy 'position' maps to the position field. */
 function masterByOptions(T) {
@@ -1200,8 +1266,10 @@ function renderLong() {
   if (!tr || !tr.n) html += `<section class="card"><p class="note">${esc(t('long_none'))}</p></section>`;
   else {
     const ageOn = !!state.settings.longAge;
-    html += table(t('t_visits', { id }), [t('visit'), t('date'), ...(ageOn ? [t('age_col')] : []), t('group'), t('endo_s'), t('meso_s'), t('ecto_s'), t('category')],
-      tr.visits.map(v => [v.visit, fmtDate(v.date, L), ...(ageOn ? [Number.isFinite(v.age) ? fmtNum(v.age, L, 2) : ''] : []), v.team ?? v.group, f(v.endo), f(v.meso), f(v.ecto), t('cat_' + v.category)]),
+    const mv = (x, d) => Number.isFinite(x) ? fmtNum(x, L, d) : '–';
+    html += table(t('t_visits', { id }), [t('visit'), t('date'), ...(ageOn ? [t('age_col')] : []), t('group'), t('mv_height_cm'), t('mv_mass_kg'), t('hwr'), t('endo_s'), t('meso_s'), t('ecto_s'), t('category')],
+      tr.visits.map(v => [v.visit, fmtDate(v.date, L), ...(ageOn ? [Number.isFinite(v.age) ? fmtNum(v.age, L, 2) : ''] : []), v.team ?? v.group,
+        mv(v.measures?.height_cm, 1), mv(v.measures?.mass_kg, 1), mv(v.hwr, 2), f(v.endo), f(v.meso), f(v.ecto), t('cat_' + v.category)]),
       [tr.ties ? t('long_ties', { n: tr.ties }) : '', tr.n < tr.nAll ? t('lg_interval_note', { a: tr.interval.from, b: tr.interval.to, n: tr.n, N: tr.nAll }) : ''].filter(Boolean).join(' '));
     if (tr.steps.length) {
       html += table(t('t_steps'), [t('col_from_to'), t('col_days'), t('col_d_endo'), t('col_d_meso'), t('col_d_ecto'), t('col_sad')],
@@ -1257,7 +1325,8 @@ function collectAnalyses() {
   const ta = state.settings.transA ?? 'first', tb = state.settings.transB ?? 'last';
   const trans = transitionMatrix(R, isNaN(+ta) ? ta : +ta, isNaN(+tb) ? tb : +tb);
   const master = masterData(R, rule);
-  return { R, rule, master, compare, cats, catRows: rows, chi, longAll, trans, ta, tb, overlap: state.settings.showCircles ? { pairs: cd.pairs } : null, chart: cd };
+  const T = tx(), DS = describeData(R, rule, T), PV = profileData(R, rule, T);
+  return { R, rule, master, describe: DS.D, describeScope: DS.label, profile: PV.result ?? null, profileAthlete: PV.athleteLabel, profileRef: PV.refLabel, compare, cats, catRows: rows, chi, longAll, trans, ta, tb, overlap: state.settings.showCircles ? { pairs: cd.pairs } : null, chart: cd };
 }
 function exportTables(A) {
   const T = tx(), lang = state.settings.exportLang;
@@ -1274,7 +1343,7 @@ function renderExport() {
   $('exp-size').textContent = t('exp_size', { w: px, h: '…', d: E.dpi, cm: fmtNum(E.cm, state.settings.lang, 1) });
   if (!state.records.length) { $('exp-tables').innerHTML = `<p class="note">${esc(t('exp_none'))}</p>`; return; }
   const tabs = exportTables(collectAnalyses());
-  const off = new Set(state.settings.exportOff ?? []);
+  const off = exportOffSet();
   if (document.activeElement?.closest?.('#exp-tables')) return;
   $('exp-tables').innerHTML = tabs.map(tb => `<div class="exp-table" data-id="${tb.id}">
     <label class="head"><input type="checkbox" data-k="include" ${off.has(tb.id) ? '' : 'checked'}> ${esc(tb.label)} ${esc(tb.title)}</label>
@@ -1284,13 +1353,17 @@ function renderExport() {
 $('exp-tables').addEventListener('change', e => {
   const box = e.target.closest('.exp-table'), k = e.target.dataset.k; if (!box || !k) return;
   const id = box.dataset.id;
-  if (k === 'include') { const off = new Set(state.settings.exportOff ?? []); e.target.checked ? off.delete(id) : off.add(id); state.settings.exportOff = [...off]; }
+  if (k === 'include' && OPT_IN_TABLES.has(id)) { const on = new Set(state.settings.exportOn ?? []); e.target.checked ? on.add(id) : on.delete(id); state.settings.exportOn = [...on]; }
+  else if (k === 'include') { const off = new Set(state.settings.exportOff ?? []); e.target.checked ? off.delete(id) : off.add(id); state.settings.exportOff = [...off]; }
   else { state.settings.exportEdits = { ...(state.settings.exportEdits ?? {}), [id]: { ...(state.settings.exportEdits?.[id] ?? {}), [k]: e.target.value } }; }
   persist(); e.target.blur(); renderExport();
 });
 $('exp-cm').addEventListener('change', e => { state.settings.exp = { ...expOpt(), cm: Math.max(4, Math.min(30, +e.target.value || 8.5)) }; persist(); renderExport(); });
 $('exp-dpi').addEventListener('change', e => { state.settings.exp = { ...expOpt(), dpi: +e.target.value }; persist(); renderExport(); });
-const selectedTables = A => { const off = new Set(state.settings.exportOff ?? []); return exportTables(A).filter(tb => !off.has(tb.id)); };
+/** Tables with individual data are exported only when ticked (opt-in); the others unless unticked. */
+const OPT_IN_TABLES = new Set(['profile']);
+const exportOffSet = () => new Set([...(state.settings.exportOff ?? []), ...[...OPT_IN_TABLES].filter(id => !(state.settings.exportOn ?? []).includes(id))]);
+const selectedTables = A => { const off = exportOffSet(); return exportTables(A).filter(tb => !off.has(tb.id)); };
 const csvDelim = () => state.settings.exportLang === 'es' ? ';' : ',';
 const tablesCSV = tabs => toCSV(tabs.flatMap((tb, i) => [...(i ? [[]] : []), ...tableToRows(tb)]), csvDelim());
 const tablesXLSX = tabs => writeXlsx(tabs.map((tb, i) => tableToSheet(tb, `${tx()('x_table_label', { n: i + 1 }).replace(/[.:]/g, '')}`)));
@@ -1382,7 +1455,7 @@ document.querySelector('#panel-export .exp-grid').addEventListener('click', asyn
 });
 
 // ---------------------------------------------------------------- composite figure (layout)
-const LAY_DEFAULT = { cols: 2, cm: 17, font: 8, letters: 'A', axis: 'short', legend: true, meanLabels: true, zones: false, shade: false, empty: false, panels: null };
+const LAY_DEFAULT = { cols: 2, cm: 17, font: 8, letters: 'A', axis: 'short', legend: true, meanLabels: true, zones: false, shade: false, empty: false, circles: false, panels: null };
 const layOpt = () => ({ ...LAY_DEFAULT, ...(state.settings.layout ?? {}) });
 const setLay = patch => { state.settings.layout = { ...layOpt(), ...patch }; persist(); renderLayout(); };
 const LAY_TYPES = ['points', 'means', 'dist', 'shaded', 'track'];
@@ -1418,8 +1491,12 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
       const pts = A.chart.points.filter(r => p.group === 'all' || r.group === p.group);
       const means = A.chart.means.filter(m => p.group === 'all' || m.group === p.group);
       const stats = O.meanLabels && pts.length ? formatChartStats(chartStats(pts, { mc: { monteCarlo: false } }), { meanLabels: true }, { t: T, num, dec: dec() }) : null;
-      return somatochartSVG({ points: p.type === 'points' ? pts : [], means, circles: [] }, { widthCm: w, t: T, ...axisOpt(T, O.axis), showPoints: p.type === 'points', showMeans: true,
-        showZones: O.zones, showLabels: false, meanMode: st.meanMode, grey: st.grey, legend: [], fontPt: O.font, stats });
+      // dispersion circles (radius = SDM) and their pairwise intersections, from the panel's own points
+      const by = new Map(); if (O.circles) for (const r of pts) { if (!by.has(r.group)) by.set(r.group, []); by.get(r.group).push(r); }
+      const circles = O.circles ? overlapAnalysis(by).circles.map(c => ({ ...c, style: styleOf(c.group) })) : [];
+      return somatochartSVG({ points: p.type === 'points' ? pts : [], means, circles }, { widthCm: w, t: T, ...axisOpt(T, O.axis), showPoints: p.type === 'points', showMeans: true,
+        showZones: O.zones, showLabels: false, meanMode: st.meanMode, grey: st.grey, legend: [], fontPt: O.font, stats,
+        showCircles: O.circles, circleOpacity: st.circleOpacity, interOpacity: st.interOpacity });
     }
     if (p.type === 'track') {
       const tr = panelTrajectory(A, p), L = lang, dd = dec().stat;
@@ -1454,6 +1531,7 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
   const notes = [];
   if (panels.some(p => p.type === 'track')) notes.push(T('lg_legend') + (panels.some(p => p.type === 'track' && p.numbers) ? ' ' + T('lg_legend_numbers') : ''), T('lg_md_def'), T('lay_cap_net'));
   if (withSymbols) notes.push(T('lay_cap_sel_chart', { sel }));
+  if (withSymbols && O.circles) notes.push(T('lay_cap_circles'));
   if (panels.some(p => p.type === 'dist' || p.type === 'shaded')) notes.push(T('lay_cap_sel_cats', { r: rulesLabel(T, A.rule) }), classRuleNote(T));
   fig.caption = `${clauses.join('; ')}. ${notes.join(' ')}`;
   return fig;
@@ -1462,7 +1540,7 @@ function renderLayout() {
   if ($('panel-layout').hidden) return;
   const O = layOpt();
   $('lay-axis').value = O.axis; $('lay-cols').value = O.cols; $('lay-cm').value = O.cm; $('lay-font').value = O.font; $('lay-letters').value = O.letters;
-  for (const [id, k] of [['lay-legend', 'legend'], ['lay-meanlabels', 'meanLabels'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty']]) $(id).checked = !!O[k];
+  for (const [id, k] of [['lay-legend', 'legend'], ['lay-meanlabels', 'meanLabels'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty'], ['lay-circles', 'circles']]) $(id).checked = !!O[k];
   if (!state.records.length) { $('lay-panels').innerHTML = ''; $('lay-preview').innerHTML = `<p class="note">${esc(t('none_yet'))}</p>`; return; }
   const A = collectAnalyses(), panels = layPanels(A);
   const G = [...new Set([...A.cats.groups, ...A.chart.means.map(m => m.group)])].sort((a, b) => a.localeCompare(b));
@@ -1526,7 +1604,7 @@ $('lay-cm').addEventListener('change', e => setLay({ cm: Math.max(6, Math.min(30
 $('lay-font').addEventListener('change', e => setLay({ font: Math.max(5, Math.min(12, +e.target.value || 8)) }));
 $('lay-letters').addEventListener('change', e => setLay({ letters: e.target.value }));
 $('lay-axis').addEventListener('change', e => setLay({ axis: e.target.value }));
-for (const [id, k] of [['lay-legend', 'legend'], ['lay-meanlabels', 'meanLabels'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty']])
+for (const [id, k] of [['lay-legend', 'legend'], ['lay-meanlabels', 'meanLabels'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty'], ['lay-circles', 'circles']])
   $(id).addEventListener('change', e => setLay({ [k]: e.target.checked }));
 $('lay-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('lay-cap').value); } catch { $('lay-cap').select(); document.execCommand('copy'); }

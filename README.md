@@ -24,7 +24,9 @@ Aplicación web de código abierto para **calcular, visualizar y comparar el som
 - **Comparación de grupos:** una evaluación por atleta con regla explícita; n, media ± DE, SAM, SAV, matriz SAD, SANOVA (gl de Carter o de Cressie), ANOVA, dispersión y pares con Holm.
 - **Categorías:** tabla de 13 filas, barras al 100 %, somatocarta con las 13 zonas sombreadas según su frecuencia (muestra total, un grupo o un panel por grupo), χ² con V de Cramér y p por Monte Carlo con semilla, y selección de zona en la somatocarta.
 - **Círculos de dispersión:** intersección sombreada y solapamiento con denominadores identificados.
-- **Seguimiento:** trayectorias 2D y 3D, cambios por visita, distancia migratoria, SAD neta y matriz de transición.
+- **Estadística descriptiva completa:** mediana, media, DE y rango de los componentes, la SAD, el HWR, la edad y las 10 medidas, para la muestra total o un grupo (como el informe «Describe» de SOMATOTYPE).
+- **Atleta frente a su grupo:** valor de cada variable con la mediana, la media y la DE de su grupo (o de la muestra total, sin el atleta), puntaje z y percentil.
+- **Seguimiento:** trayectorias 2D y 3D, talla, masa y HWR por visita, cambios por visita, distancia migratoria, SAD neta y matriz de transición.
 - **Figura compuesta:** construye figuras de varios paneles (A, B, C…) con somatocartas de todos los datos, solo de medias y distribuciones de categorías por grupo (% y n fuera del contorno), con plantillas, leyenda común y texto de leyenda.
 - **Manuscritos**
   - Tablas de tres líneas en DOCX, XLSX y CSV.

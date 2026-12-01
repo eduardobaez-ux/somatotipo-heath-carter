@@ -16,6 +16,8 @@ export function buildTables(a, o) {
   const soma = x => [x.endo, x.meso, x.ecto].map(m).join('–');
   const out = [];
   if (a.master?.groups?.length) out.push(masterTable(a.master, o));
+  if (a.describe?.n) out.push(describeTable(a.describe, { ...o, scopeLabel: a.describeScope }));
+  if (a.profile) out.push(profileTable(a.profile, { ...o, athleteLabel: a.profileAthlete, refLabel: a.profileRef }));
   const c = a.compare;
   if (c?.groups?.length) {
     const rows = c.groups.map(g => [g.group, g.n, ms(g, 'endo'), ms(g, 'meso'), ms(g, 'ecto'), soma(g.mean), sd(g.sam), sd(g.sav), Number.isFinite(g.hwr.mean) ? `${m(g.hwr.mean)} ± ${sd(g.hwr.sd)}` : '–']);
@@ -103,6 +105,36 @@ export function masterTable(M, o) {
   if (M.small?.length) notes.push(t('mt_note_small', { m: M.minN, l: M.small.map(x => `${x.name} (n = ${x.n})`).join(', ') }));
   if (o.ruleNote) notes.push(o.ruleNote);
   return { id: 'master', title: t('t_master', { f: (o.byLabel ?? t('mt_by_' + M.by)) }), head, rows, note: notes.join(' ') };
+}
+
+/** Row label of a descriptive variable, with its unit (mv_* keys for the master-table variables). */
+export function descLabel(key, unit, t) {
+  if (key === 'sad') return t('mv_sad');
+  if (['endo', 'meso', 'ecto', 'hwr', 'age', 'height_cm', 'mass_kg'].includes(key)) return t('mv_' + key);
+  return `${t(key)} (${unit})`;
+}
+
+/** Full descriptive table (median, mean, SD, range) of one set — SOMATOTYPE "Describe" report. */
+export function describeTable(D, o) {
+  const { t, lang, dec } = o;
+  const m = v => fmtNum(v, lang, dec.mean), sd = v => fmtNum(v, lang, dec.sd);
+  const rows = D.vars.filter(v => v.n).map(v => [descLabel(v.key, v.unit, t), v.n, m(v.median), m(v.mean), Number.isFinite(v.sd) ? sd(v.sd) : '–', `${m(v.min)} – ${m(v.max)}`]);
+  const notes = [t('dt_note')];
+  const none = D.vars.filter(v => !v.n).map(v => descLabel(v.key, v.unit, t));
+  if (none.length) notes.push(t('dt_note_none', { l: none.join('; ') }));
+  if (o.ruleNote) notes.push(o.ruleNote);
+  return { id: 'describe', title: t('t_describe', { s: o.scopeLabel, n: D.n }), head: [t('col_var'), 'n', t('col_median'), t('col_mean'), t('col_sd'), t('col_range')], rows, note: notes.join(' ') };
+}
+
+/** One assessment compared with its reference group — SOMATOTYPE "Compare a profile" report. */
+export function profileTable(P, o) {
+  const { t, lang, dec } = o;
+  const m = v => Number.isFinite(v) ? fmtNum(v, lang, dec.mean) : '–', sd = v => Number.isFinite(v) ? fmtNum(v, lang, dec.sd) : '–';
+  const st = v => Number.isFinite(v) ? fmtNum(v, lang, dec.stat) : '–', pr = v => Number.isFinite(v) ? fmtNum(v, lang, 0) : '–';
+  const rows = P.vars.filter(v => v.n || Number.isFinite(v.value)).map(v => [descLabel(v.key, v.unit, t), m(v.value), v.n, m(v.median), m(v.mean), sd(v.sd), st(v.z), pr(v.pr)]);
+  const notes = [t('pv_note', { r: o.refLabel, n: P.nRef }), t('pv_note_stats')];
+  if (o.ruleNote) notes.push(o.ruleNote);
+  return { id: 'profile', title: t('t_profile', { a: o.athleteLabel, r: o.refLabel }), head: [t('col_var'), t('pv_athlete'), 'n', t('col_median'), t('col_mean'), t('col_sd'), 'z', t('col_pr')], rows, note: notes.join(' ') };
 }
 
 /** CSV rows for one table: caption row, header, body, note row (delimiter chosen by the caller). */

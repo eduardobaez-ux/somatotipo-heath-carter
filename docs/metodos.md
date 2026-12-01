@@ -208,6 +208,17 @@ Las siluetas son dibujos propios y simples: corporal redondeado para endomorfia,
 ## 20. Columnas de los datos exportados
 Se eligen en «Columnas de los datos exportados» y se aplican a «Exportar datos» y, si se activa, al archivo `datos_individuales.csv` del paquete para manuscrito (desactivado por defecto). Por defecto se excluyen la fecha de nacimiento y los campos sensibles; se incluyen la edad decimal y su origen.
 
+## 21. Estadística descriptiva completa y atleta frente a su grupo (`src/core/describe.js`) — v0.13.0
+Equivalen a los informes «Describe the current document» y «Compare a profile to its document» del programa SOMATOTYPE (guía de usuario, 2001).
+- **Variables:** endomorfia, mesomorfia, ectomorfia, SAD al somatotipo medio, HWR, edad y las 10 medidas (talla, masa, 4 pliegues, 2 perímetros y 2 diámetros). Las variables sin datos se nombran en la nota y no se muestran como filas.
+- **Descriptiva completa:** n, mediana, media, DE (divisor n − 1) y rango (mínimo – máximo), para la muestra total o un grupo, con la misma regla de una evaluación por atleta de la pestaña Grupos. La SAD de cada evaluación se mide al somatotipo medio del conjunto descrito; su media es la SAM. La mediana de un número par de valores es el promedio de los dos centrales.
+- **Atleta frente a su grupo:** se elige un atleta y una de sus evaluaciones (por defecto, la última). La referencia es su grupo o la muestra total, con la regla por atleta de la pestaña Grupos y **sin ninguna evaluación de ese atleta** (decisión propia: la guía de SOMATOTYPE no precisa si el perfil comparado entra en la referencia).
+  - z = (valor − media de la referencia) / DE de la referencia.
+  - Percentil (rango percentil de punto medio) = 100 × (n con valor menor + ½ · n con valor igual) / n de la referencia. La guía de SOMATOTYPE no da su fórmula.
+  - SAD: distancia del atleta al somatotipo medio de la referencia, comparada con las distancias de los miembros de la referencia a ese mismo somatotipo medio.
+  - No está disponible cuando se agrupa por un campo sensible. En la exportación de tablas, esta tabla individual va desmarcada por defecto.
+- **Seguimiento:** la tabla de visitas muestra además talla, masa y HWR de cada evaluación, como el informe de seguimiento de SOMATOTYPE.
+
 ## Referencias
 Verificada contra la fuente: Carter (2002), en `referencias/`. DOI de Heath y Carter (1967), Cressie et al. (1986) e Irurtia Amigó et al. (2009) tomados del encargo. Los demás datos bibliográficos se escribieron sin acceso al texto y deben **verificarse** antes de citarlos (marcados con †).
 

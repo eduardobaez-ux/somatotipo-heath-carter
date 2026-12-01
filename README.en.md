@@ -24,7 +24,9 @@ Open-source web application to **calculate, visualise and compare the Heath–Ca
 - **Group comparison:** one assessment per athlete under an explicit rule; n, mean ± SD, SAM, SAV, SAD matrix, SANOVA (Carter or Cressie df), ANOVA, dispersion test and Holm-adjusted pairs.
 - **Categories:** 13-row table, 100% stacked bars, a somatochart with the 13 zones shaded by frequency (whole sample, one group or one panel per group), chi-square with Cramér's V and seeded Monte Carlo p, and zone selection on the chart.
 - **Dispersion circles:** shaded intersection; overlap against explicitly named denominators.
-- **Follow-up:** 2D/3D trajectories, per-visit changes, migratory distance, net SAD and transition matrix.
+- **Full descriptive statistics:** median, mean, SD and range of the components, SAD, HWR, age and the 10 measurements, for the whole sample or one group (like the SOMATOTYPE "Describe" report).
+- **Athlete versus their group:** each variable's value with the median, mean and SD of their group (or the whole sample, without the athlete), z-score and percentile.
+- **Follow-up:** 2D/3D trajectories, height, mass and HWR per visit, per-visit changes, migratory distance, net SAD and transition matrix.
 - **Composite figure:** builds multi-panel figures (A, B, C…) from all-data somatocharts, means-only somatocharts and per-group category distributions (% and n outside the outline), with templates, a shared legend and caption text.
 - **Manuscripts**
   - Three-line tables as DOCX, XLSX and CSV.
