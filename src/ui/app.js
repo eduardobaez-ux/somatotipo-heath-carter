@@ -39,7 +39,7 @@ import { pxForCm, setPngDpi, encodeTiff } from '../io/raster.js';
 import { Chart2D } from './chart2d.js';
 import { Chart3D } from './chart3d.js';
 
-export const VERSION = '0.13.0';
+export const VERSION = '0.13.1';
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
@@ -1455,7 +1455,7 @@ document.querySelector('#panel-export .exp-grid').addEventListener('click', asyn
 });
 
 // ---------------------------------------------------------------- composite figure (layout)
-const LAY_DEFAULT = { cols: 2, cm: 17, font: 8, letters: 'A', axis: 'short', legend: true, meanLabels: true, zones: false, shade: false, empty: false, circles: false, panels: null };
+const LAY_DEFAULT = { cols: 2, cm: 17, font: 8, letters: 'A', axis: 'short', legend: true, meanLabels: true, zones: false, shade: false, empty: false, circles: false, names: {}, panels: null };
 const layOpt = () => ({ ...LAY_DEFAULT, ...(state.settings.layout ?? {}) });
 const setLay = patch => { state.settings.layout = { ...layOpt(), ...patch }; persist(); renderLayout(); };
 const LAY_TYPES = ['points', 'means', 'dist', 'shaded', 'track'];
@@ -1476,6 +1476,12 @@ function layoutPreset(kind, groups) {
   return { cols: 2, panels: [{ type: 'means', group: 'all', span: 1 }, { type: 'points', group: 'all', span: 1 }, ...dist] };
 }
 function layPanels(A) { return layOpt().panels ?? layoutPreset('compare', A.cats.groups).panels; }
+const isChartPanel = p => p.type === 'points' || p.type === 'means';
+/** Mean-label mode of a somatochart panel: 'both' (group: value), 'value', 'group' or 'none'. Older layouts used one switch for all panels. */
+const panelLabels = p => p.labels ?? (layOpt().meanLabels ? 'both' : 'none');
+const panelCircles = p => p.circles ?? !!layOpt().circles;
+/** Name of a group in the figure: the alias typed in «Nombres de los grupos en la figura», else the name in the data. */
+const figName = g => layOpt().names?.[g]?.trim() || g;
 /** Build the composite figure in language T. */
 function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exportLang) {
   const O = layOpt(), st = state.settings, panels = layPanels(A);
@@ -1484,19 +1490,22 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
   const num = (v, d) => fmtNum(v, lang, d);
   const spans = panels.map(p => Math.min(cols, p.span || 1));
   const distMax = Math.max(1e-9, ...panels.filter(p => p.type === 'dist').map(p => { const P = zonePanels(A.cats, p.group === 'all' ? 'total' : p.group)[0]; return P.n ? Math.max(...[...P.counts.values()].map(n => 100 * n / P.n)) : 0; }));
-  const groupName = g => g === 'all' ? T('lay_all_groups') : g === 'total' ? T('zm_total_lbl') : g;
+  const groupName = g => g === 'all' ? T('lay_all_groups') : g === 'total' ? T('zm_total_lbl') : figName(g);
   const svgs = panels.map((p, i) => {
     const w = panelWidthCm(O.cm, cols, spans[i], gap);
     if (p.type === 'points' || p.type === 'means') {
       const pts = A.chart.points.filter(r => p.group === 'all' || r.group === p.group);
       const means = A.chart.means.filter(m => p.group === 'all' || m.group === p.group);
-      const stats = O.meanLabels && pts.length ? formatChartStats(chartStats(pts, { mc: { monteCarlo: false } }), { meanLabels: true }, { t: T, num, dec: dec() }) : null;
+      const lm = panelLabels(p), withCircles = panelCircles(p);
+      const soma = m => [m.endo, m.meso, m.ecto].map(v => num(v, 1)).join('–');
+      const meanLabels = lm === 'none' ? [] : means.map(m => ({ group: m.group, X: m.X, Y: m.Y, text: lm === 'group' ? figName(m.group) : lm === 'value' ? soma(m) : `${figName(m.group)}: ${soma(m)}` }));
+      const stats = meanLabels.length ? { meanLabels, lines: [], legend: new Map(), sam: false } : null;
       // dispersion circles (radius = SDM) and their pairwise intersections, from the panel's own points
-      const by = new Map(); if (O.circles) for (const r of pts) { if (!by.has(r.group)) by.set(r.group, []); by.get(r.group).push(r); }
-      const circles = O.circles ? overlapAnalysis(by).circles.map(c => ({ ...c, style: styleOf(c.group) })) : [];
+      const by = new Map(); if (withCircles) for (const r of pts) { if (!by.has(r.group)) by.set(r.group, []); by.get(r.group).push(r); }
+      const circles = withCircles ? overlapAnalysis(by).circles.map(c => ({ ...c, style: styleOf(c.group) })) : [];
       return somatochartSVG({ points: p.type === 'points' ? pts : [], means, circles }, { widthCm: w, t: T, ...axisOpt(T, O.axis), showPoints: p.type === 'points', showMeans: true,
         showZones: O.zones, showLabels: false, meanMode: st.meanMode, grey: st.grey, legend: [], fontPt: O.font, stats,
-        showCircles: O.circles, circleOpacity: st.circleOpacity, interOpacity: st.interOpacity });
+        showCircles: withCircles, circleOpacity: st.circleOpacity, interOpacity: st.interOpacity });
     }
     if (p.type === 'track') {
       const tr = panelTrajectory(A, p), L = lang, dd = dec().stat;
@@ -1511,10 +1520,10 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
     if (p.type === 'shaded') return zoneMapSVG(A.cats, { panel: key, labels: 'pct_n', showEmpty: O.empty, grey: st.grey, t: T, num, pctDec: catOpt().dec, widthCm: w, fontPt: O.font,
       ...axisOpt(T, O.axis), totalLabel: T('zm_total_lbl'), scaleLabel: T('zm_scale') });
     return distributionSVG(P, { widthCm: w, fontPt: O.font, num, pctDec: catOpt().dec, showEmpty: O.empty, shade: O.shade, max: distMax, grey: st.grey,
-      legend: { style: key === 'total' ? null : styleOf(key), label: `${groupName(key)} (n = ${P.n})` } });
+      legend: { style: key === 'total' ? null : styleOf(key), label: `${key === 'total' ? groupName(key) : figName(key)} (n = ${P.n})` } });
   });
   const withSymbols = panels.some(p => p.type === 'points' || p.type === 'means');
-  const legend = O.legend && withSymbols ? A.chart.means.map(m => ({ style: m.style, label: `${m.group} (n = ${m.n})` })) : null;
+  const legend = O.legend && withSymbols ? A.chart.means.map(m => ({ style: m.style, label: `${figName(m.group)} (n = ${m.n})` })) : null;
   const fig = composeLayout(svgs, { widthCm: O.cm, cols, spans, gapPt: gap, letters: O.letters, fontPt: O.font, legend, grey: st.grey, title: T('lay_title') });
   // caption: one clause per panel, then the selection rules
   const v = st.visit;
@@ -1531,7 +1540,8 @@ function layoutFigure(A = collectAnalyses(), T = tx(), lang = state.settings.exp
   const notes = [];
   if (panels.some(p => p.type === 'track')) notes.push(T('lg_legend') + (panels.some(p => p.type === 'track' && p.numbers) ? ' ' + T('lg_legend_numbers') : ''), T('lg_md_def'), T('lay_cap_net'));
   if (withSymbols) notes.push(T('lay_cap_sel_chart', { sel }));
-  if (withSymbols && O.circles) notes.push(T('lay_cap_circles'));
+  const circleLetters = panels.map((p, i) => isChartPanel(p) && panelCircles(p) ? letterText(i, O.letters === 'none' ? 'A' : O.letters) : null).filter(Boolean);
+  if (circleLetters.length) notes.push(T('lay_cap_circles_in', { l: circleLetters.join(', ') }));
   if (panels.some(p => p.type === 'dist' || p.type === 'shaded')) notes.push(T('lay_cap_sel_cats', { r: rulesLabel(T, A.rule) }), classRuleNote(T));
   fig.caption = `${clauses.join('; ')}. ${notes.join(' ')}`;
   return fig;
@@ -1540,7 +1550,7 @@ function renderLayout() {
   if ($('panel-layout').hidden) return;
   const O = layOpt();
   $('lay-axis').value = O.axis; $('lay-cols').value = O.cols; $('lay-cm').value = O.cm; $('lay-font').value = O.font; $('lay-letters').value = O.letters;
-  for (const [id, k] of [['lay-legend', 'legend'], ['lay-meanlabels', 'meanLabels'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty'], ['lay-circles', 'circles']]) $(id).checked = !!O[k];
+  for (const [id, k] of [['lay-legend', 'legend'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty']]) $(id).checked = !!O[k];
   if (!state.records.length) { $('lay-panels').innerHTML = ''; $('lay-preview').innerHTML = `<p class="note">${esc(t('none_yet'))}</p>`; return; }
   const A = collectAnalyses(), panels = layPanels(A);
   const G = [...new Set([...A.cats.groups, ...A.chart.means.map(m => m.group)])].sort((a, b) => a.localeCompare(b));
@@ -1569,8 +1579,12 @@ function renderLayout() {
       <select data-k="group" aria-label="${esc(t('group'))}">${gOpts.map(([v, l]) => opt(v, l, cur)).join('')}</select>
       <label class="inline"><span class="note">${esc(t('lay_span'))}</span><input type="number" data-k="span" min="1" max="4" value="${p.span || 1}"></label>
       <button type="button" class="ghost mini" data-act="up" aria-label="↑">↑</button><button type="button" class="ghost mini" data-act="down" aria-label="↓">↓</button>
-      <button type="button" class="ghost mini danger" data-act="del" aria-label="${esc(t('lay_del'))}">✕</button></div>`;
+      <button type="button" class="ghost mini danger" data-act="del" aria-label="${esc(t('lay_del'))}">✕</button>
+      ${isChartPanel(p) ? `<div class="lay-sub"><label class="inline"><span class="note">${esc(t('lay_lbl'))}</span><select data-k="labels">${['both', 'value', 'group', 'none'].map(v => opt(v, t('lay_lbl_' + v), panelLabels(p))).join('')}</select></label>
+        <label class="inline-check"><input type="checkbox" data-k="circles" ${panelCircles(p) ? 'checked' : ''}> ${esc(t('lay_circles'))}</label></div>` : ''}</div>`;
   }).join('');
+  const names = layOpt().names ?? {};
+  $('lay-names').innerHTML = G.map(g => `<label><span>${esc(g)}</span><input data-g="${esc(g)}" value="${esc(names[g] ?? '')}" placeholder="${esc(g)}"></label>`).join('');
   const fig = layoutFigure(A);
   $('lay-preview').innerHTML = fig.svg.replace(/^<svg([^>]*?) width="[^"]*" height="[^"]*"/, '<svg$1');
   const E = expOpt();
@@ -1597,6 +1611,7 @@ $('lay-panels').addEventListener('click', e => {
     if (b.dataset.act === 'down' && i < P.length - 1) [P[i + 1], P[i]] = [P[i], P[i + 1]];
   });
 });
+$('lay-names').addEventListener('change', e => { const g = e.target.dataset.g; if (g == null) return; setLay({ names: { ...(layOpt().names ?? {}), [g]: e.target.value.trim() } }); });
 $('lay-add').addEventListener('click', () => layPanelsMut(P => P.push({ type: 'dist', group: 'total', span: 1 })));
 $('lay-apply').addEventListener('click', () => { const A = collectAnalyses(); setLay(layoutPreset($('lay-preset').value, A.cats.groups)); });
 $('lay-cols').addEventListener('change', e => setLay({ cols: Math.max(1, Math.min(4, Math.round(+e.target.value || 2))) }));
@@ -1604,7 +1619,7 @@ $('lay-cm').addEventListener('change', e => setLay({ cm: Math.max(6, Math.min(30
 $('lay-font').addEventListener('change', e => setLay({ font: Math.max(5, Math.min(12, +e.target.value || 8)) }));
 $('lay-letters').addEventListener('change', e => setLay({ letters: e.target.value }));
 $('lay-axis').addEventListener('change', e => setLay({ axis: e.target.value }));
-for (const [id, k] of [['lay-legend', 'legend'], ['lay-meanlabels', 'meanLabels'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty'], ['lay-circles', 'circles']])
+for (const [id, k] of [['lay-legend', 'legend'], ['lay-zones', 'zones'], ['lay-shade', 'shade'], ['lay-empty', 'empty']])
   $(id).addEventListener('change', e => setLay({ [k]: e.target.checked }));
 $('lay-copy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText($('lay-cap').value); } catch { $('lay-cap').select(); document.execCommand('copy'); }

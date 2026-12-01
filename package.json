@@ -1,6 +1,6 @@
 {
   "name": "somatotipo-heath-carter",
-  "version": "0.13.0",
+  "version": "0.13.1",
   "description": "Aplicación web de código abierto para calcular, visualizar y comparar el somatotipo antropométrico Heath–Carter.",
   "type": "module",
   "license": "MIT",

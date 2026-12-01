@@ -197,7 +197,10 @@ const es = {
   lay_size: 'Tamaño final: {cm} × {h} cm ({w} px de ancho a {d} ppp; resolución en la pestaña Exportar).',
   lay_cap_points: '{l}: somatotipos individuales y somatotipo medio ({g})', lay_cap_means: '{l}: somatotipo medio ({g})',
   lay_cap_dist: '{l}: distribución porcentual (n) de las categorías de somatotipo ({g})', lay_cap_shaded: '{l}: categorías de somatotipo sombreadas según su frecuencia ({g})',
-  lay_circles: 'Círculos de dispersión e intersección', lay_cap_circles: 'Círculos: centrados en el somatotipo medio de cada grupo, con radio igual a la distancia media de sus integrantes a ese centro (SDM); en gris, el área común entre círculos.',
+  lay_circles: 'Círculos de dispersión e intersección', lay_cap_circles_in: 'Círculos ({l}): centrados en el somatotipo medio de cada grupo, con radio igual a la distancia media de sus integrantes a ese centro (SDM); en gris, el área común entre círculos.',
+  lay_lbl: 'Rótulo de la media', lay_lbl_both: 'Grupo y valor', lay_lbl_value: 'Solo el valor', lay_lbl_group: 'Solo el grupo', lay_lbl_none: 'Sin rótulo',
+  lay_names: 'Nombres de los grupos en la figura', lay_names_help: 'Opcional. Cambia cómo se llama cada grupo en los rótulos, la leyenda y el texto de la figura (por ejemplo, «female» para una figura en inglés). Los datos no cambian; vacío = nombre original.',
+ 
   lay_cap_sel_chart: 'Somatocartas: {sel}.', lay_cap_sel_cats: 'Distribuciones: una evaluación por atleta ({r}).', lay_cap_file: 'figuras/leyenda_figura_compuesta.txt',
   mt_title: 'Tabla maestra', mt_by: 'Comparar por', mt_by_group: 'grupo', mt_by_position: 'posición', mt_by_group_position: 'grupo y posición',
   mt_alpha: 'Nivel de significación (α)', t_master: 'Características antropométricas y somatotipo según {f}', copy_table: 'Copiar tabla', copy_failed: 'No se pudo copiar',
@@ -458,7 +461,10 @@ const en = {
   lay_size: 'Final size: {cm} × {h} cm ({w} px wide at {d} dpi; resolution in the Export tab).',
   lay_cap_points: '{l}: individual somatotypes and mean somatotype ({g})', lay_cap_means: '{l}: mean somatotype ({g})',
   lay_cap_dist: '{l}: percentage (n) distribution of somatotype categories ({g})', lay_cap_shaded: '{l}: somatotype categories shaded by frequency ({g})',
-  lay_circles: 'Dispersion circles and intersection', lay_cap_circles: 'Circles: centred on each group’s mean somatotype, with radius equal to the mean distance of its members to that centre (SDM); grey shows the area shared by the circles.',
+  lay_circles: 'Dispersion circles and intersection', lay_cap_circles_in: 'Circles ({l}): centred on each group’s mean somatotype, with radius equal to the mean distance of its members to that centre (SDM); grey shows the area shared by the circles.',
+  lay_lbl: 'Mean label', lay_lbl_both: 'Group and value', lay_lbl_value: 'Value only', lay_lbl_group: 'Group only', lay_lbl_none: 'No label',
+  lay_names: 'Group names in the figure', lay_names_help: 'Optional. Changes what each group is called in the labels, the legend and the figure text (for example «femenino» for a figure in Spanish). The data do not change; empty = original name.',
+ 
   lay_cap_sel_chart: 'Somatocharts: {sel}.', lay_cap_sel_cats: 'Distributions: one assessment per athlete ({r}).', lay_cap_file: 'figuras/caption_composite_figure.txt',
   mt_title: 'Master table', mt_by: 'Compare by', mt_by_group: 'group', mt_by_position: 'playing position', mt_by_group_position: 'group and position',
   mt_alpha: 'Significance level (α)', t_master: 'Anthropometric characteristics and somatotype by {f}', copy_table: 'Copy table', copy_failed: 'Could not copy',

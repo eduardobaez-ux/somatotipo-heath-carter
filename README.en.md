@@ -27,7 +27,7 @@ Open-source web application to **calculate, visualise and compare the Heath–Ca
 - **Full descriptive statistics:** median, mean, SD and range of the components, SAD, HWR, age and the 10 measurements, for the whole sample or one group (like the SOMATOTYPE "Describe" report).
 - **Athlete versus their group:** each variable's value with the median, mean and SD of their group (or the whole sample, without the athlete), z-score and percentile.
 - **Follow-up:** 2D/3D trajectories, height, mass and HWR per visit, per-visit changes, migratory distance, net SAD and transition matrix.
-- **Composite figure:** builds multi-panel figures (A, B, C…) from all-data somatocharts, means-only somatocharts and per-group category distributions (% and n outside the outline), with templates, a shared legend and caption text.
+- **Composite figure:** builds multi-panel figures (A, B, C…) from all-data somatocharts, means-only somatocharts and per-group category distributions (% and n outside the outline), with templates, a shared legend and caption text. Each somatochart panel sets its own mean label and whether it shows dispersion circles and their intersection; groups can be renamed for the figure only (for example, in Spanish).
 - **Manuscripts**
   - Three-line tables as DOCX, XLSX and CSV.
   - SVG figures, plus PNG or TIFF at 300 or 600 dpi with print width in cm and embedded resolution.

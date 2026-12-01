@@ -2,7 +2,7 @@ cff-version: 1.2.0
 message: "If you use this software, please cite it as below, together with Carter (2002)."
 title: "Somatotipo Heath–Carter: open-source web application for the anthropometric somatotype"
 type: software
-version: 0.13.0
+version: 0.13.1
 date-released: 2026-12-01
 license: MIT
 repository-code: "https://github.com/eduardobaez-ux/somatotipo-heath-carter"

@@ -153,6 +153,10 @@ button.mini { padding: 3px 8px; min-height: 0; font-size: .78rem; }
 .lay-panels { display: grid; gap: 6px; }
 .lay-row { display: grid; grid-template-columns: 2.2em 1.4fr 1.2fr 5em auto auto auto; gap: 6px; align-items: center; }
 .lay-row .lt { font-weight: 700; text-align: center; }
+.lay-sub { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: center; padding: 2px 0 6px; }
+.lay-sub label.inline { display: flex; gap: 6px; align-items: center; margin: 0; }
+.lay-sub label.inline select, .lay-sub label.inline input { width: auto; }
+.lay-sub .inline-check { margin: 0; }
 .lay-preview svg { width: 100%; height: auto; max-width: 900px; display: block; margin: 0 auto; border: 1px solid var(--line); }
 #lay-cap { width: 100%; min-height: 5em; font: inherit; font-size: .9rem; resize: vertical; }
 @media (max-width: 700px) { .lay-row { grid-template-columns: 2em 1fr 1fr; } }

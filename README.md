@@ -27,7 +27,7 @@ Aplicación web de código abierto para **calcular, visualizar y comparar el som
 - **Estadística descriptiva completa:** mediana, media, DE y rango de los componentes, la SAD, el HWR, la edad y las 10 medidas, para la muestra total o un grupo (como el informe «Describe» de SOMATOTYPE).
 - **Atleta frente a su grupo:** valor de cada variable con la mediana, la media y la DE de su grupo (o de la muestra total, sin el atleta), puntaje z y percentil.
 - **Seguimiento:** trayectorias 2D y 3D, talla, masa y HWR por visita, cambios por visita, distancia migratoria, SAD neta y matriz de transición.
-- **Figura compuesta:** construye figuras de varios paneles (A, B, C…) con somatocartas de todos los datos, solo de medias y distribuciones de categorías por grupo (% y n fuera del contorno), con plantillas, leyenda común y texto de leyenda.
+- **Figura compuesta:** construye figuras de varios paneles (A, B, C…) con somatocartas de todos los datos, solo de medias y distribuciones de categorías por grupo (% y n fuera del contorno), con plantillas, leyenda común y texto de leyenda. En cada somatocarta se elige el rótulo de la media y si lleva círculos de dispersión e intersección; los grupos pueden renombrarse solo para la figura (por ejemplo, en inglés).
 - **Manuscritos**
   - Tablas de tres líneas en DOCX, XLSX y CSV.
   - Figuras SVG, y PNG o TIFF a 300 o 600 ppp con el ancho en cm y la resolución incrustada.
